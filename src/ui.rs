@@ -70,11 +70,11 @@ fn start(h: HWND, t: Target) {
         legacy: check(3),
         net: check(4),
     };
-    if matches!(t, Target::GooglePlay) {
+    if let Target::GooglePlay { compact } = t {
         // Account services can take a minute to boot. Leave the UI responsive.
         let result = env::current_exe().and_then(|exe| {
             let mut worker = Command::new(exe);
-            worker.arg("--play");
+            worker.arg(if compact { "--play-light" } else { "--play" });
             if s.audio {
                 worker.arg("--sound");
             }
@@ -193,7 +193,12 @@ unsafe extern "system" fn events(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                                 alert(&e.to_string())
                             }
                         }
-                        15 => start(h, Target::GooglePlay),
+                        15 | 18 => start(
+                            h,
+                            Target::GooglePlay {
+                                compact: w & 65535 == 18,
+                            },
+                        ),
                         16 => start(h, Target::ClashPc),
                         i @ 20..=24 => start(h, Target::Phone(i - 20)),
                         _ => {}
@@ -355,14 +360,15 @@ pub fn show(s: Settings) {
         add(99, "Google Play on this PC", 22, 317, 520, 30);
         add(
             0,
-            "Separate Android 16 device. Sign in inside Play Store. Internet required.",
+            "Optional Android 16 emulator. Local APKs run without starting it.",
             22,
             352,
             535,
             24,
         );
-        add(15, "Start Google Play device", 22, 385, 255, 39);
-        add(16, "Clash of Clans on PC (web)", 286, 385, 264, 39);
+        add(18, "Play Light", 22, 385, 147, 39);
+        add(15, "Play Standard", 179, 385, 151, 39);
+        add(16, "Clash of Clans (web)", 340, 385, 210, 39);
         add(99, "From your Android phone", 22, 444, 520, 30);
         add(
             0,

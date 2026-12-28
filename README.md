@@ -6,6 +6,7 @@ Windows x64 launcher written in Rust. The native window uses the Windows message
 
 - Drag a trusted APK, split archive or video onto DroidLaunch. The file picker also accepts APK, XAPK, APKM, APKS and ZIP. Files ending in .mp4, .mkv, .webm, .mov, .avi or .m4v are copied to the Android 12L Movies folder before opening in MX Quiet. Remove unwanted imports there to reclaim disk space.
 - In **Pinned apps**, use **+ Add APK** to save a trusted package in one of five slots. Click its button to launch with the current Android version, network, full screen and sound settings. **Unpin** removes the shortcut and leaves the package untouched. These slots store local paths in the `pins` directory beside the launcher. Moving a package requires pinning its new location. Pinning does not verify the publisher or protect against replacement of the file.
+- Opening an offline local video starts MX without the optional Chrome and WebView2 helpers for that session. Embedded web pages will be unavailable until you reopen the app normally. The MX catalog, other APKs and network-enabled imports retain their normal web support.
 - Choose **MX Quiet online** to launch Android 12L with networking. Select **Video** in MX, then a show. The regular **MX Quiet** button follows the Allow network setting. Standalone APKs start offline by default.
 - Full screen is on by default. Use F11 or Alt+Enter to toggle the Windows runtime. The video player's expand button switches to landscape. Laptop sound is opt-in at launch. The launcher never adjusts system volume.
 - The phone buttons use a separate virtual display on one authorized Android device. Sign in on your own device. Alt+F toggles the phone viewer. Its audio option requests capturable playback only. An app may block display mirroring or audio capture. The phone can still produce sound. These shortcuts require the apps to be installed on the phone.
@@ -27,11 +28,15 @@ For optional phone mode, install the [official Windows scrcpy 5.2 release](https
 
 ## Google Play on Windows
 
-Choose **Start Google Play device** or run `DroidLaunch.exe --play`. This opens the Play Store in a separate Android 16 emulator for local development and debugging. Enter account information only in Google's own window. Its apps and sign-in state stay in the desktop device, separate from TinyDroid and the live browser view. Closing the emulator preserves local data. The launcher does not read the sign-in fields.
+The Google emulator is optional. Launching an APK, an imported video, MX Quiet or Android home never starts it. The **Play Light** button (`DroidLaunch.exe --play-light`) requests 2048 MiB of guest RAM. **Play Standard** (`DroidLaunch.exe --play`) uses the configured 2560 MiB. Both modes share a profile. Close its window before changing the memory or audio setting. If already running, the launcher reopens Play Store on that device.
+
+Either button opens the Play Store in a separate Android 16 emulator for local development and debugging. Enter account information only in Google's own window. Its apps and sign-in state stay in the desktop device, separate from TinyDroid and the live browser view. Closing the emulator preserves local data. The launcher does not read the sign-in fields.
 
 For a fresh machine, set `ANDROID_HOME` to an Android SDK with the emulator, platform tools, current command-line tools, a working JDK, hardware virtualization and the API 36 Google Play x86_64 system image installed through SDK Manager under the applicable terms. Run `.\Setup-Play.ps1` once in PowerShell. The script creates `DroidLaunch_Desktop_36` under your Windows profile and refuses to overwrite an existing device. Run `DroidLaunch.exe --check-play` to check the profile and image configuration without starting the device. Exit code 0 indicates a match.
 
-This mode requires internet access and uses two virtual CPUs and 2560 MiB of guest RAM. The emulator also uses host memory. It reserves emulator port 5588 and verifies the device name before starting the Store. Audio starts off. Pass `--play --sound` for playback at startup. Reopening an existing emulator preserves its sound setting. Microphone and cameras are disabled in the generated profile.
+The emulator requires internet access for Google Play and uses two virtual CPUs. The emulator also uses host memory. It reserves emulator port 5588 and verifies the device name before starting the Store. Audio starts off. Pass `--play --sound` for playback at startup. Reopening an existing emulator preserves its sound setting. Microphone and cameras are disabled in the generated profile.
+
+The memory setting is for the guest. The Windows process also needs memory for graphics, virtualization and other work. In a Windows x64 development test using the same clean API 36 profile with software rendering, the standard and light processes peaked at 3748 and 3285 MiB respectively through the first 73 seconds of startup and Store access. The lighter setting took more CPU time in that sample. The 1536 MiB trial caused considerably higher CPU use, so it is not a preset. These single runs do not predict a specific application's performance. Use Standard if a game or app is closed under memory pressure.
 
 The Store and the Google email prompt were verified on a clean test profile. Account authentication, OTP, purchases and individual game compatibility are unverified. Apps can require specific hardware, certification or a supported device. **Clash of Clans on PC (web)** opens the [Google Play Games listing](https://play.google.com/pc-store/games/details?id=com.supercell.clashofclans&sredirect=1) for the Windows version in your browser. It does not install the game.
 
@@ -42,6 +47,8 @@ DroidLaunch.exe --mx --net
 DroidLaunch.exe --mx --net --sound
 DroidLaunch.exe --window --android11 --home
 DroidLaunch.exe --phone tapo
+DroidLaunch.exe --play-light
+DroidLaunch.exe --play
 DroidLaunch.exe --live --net
 DroidLaunch.exe --end-view
 ```
