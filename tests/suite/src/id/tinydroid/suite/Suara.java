@@ -23,7 +23,112 @@ class Suara {
     }
     static native int gambarNdk(int fd, long off, long len);
     static native int ndk(int fd, long off, long len);
+    static AudioTrack loop(int session) {
+        AudioAttributes media = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build();
+        AudioFormat format = new AudioFormat.Builder().setSampleRate(48000)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build();
+        AudioTrack t = new AudioTrack(media, format, 9600, AudioTrack.MODE_STATIC, session);
+        eq(t.write(new short[4800], 0, 4800), 4800);
+        eq(t.setLoopPoints(0, 4800, -1), AudioTrack.SUCCESS);
+        return t;
+    }
+    static String usages(List<AudioPlaybackConfiguration> configs) {
+        ArrayList<Integer> kinds = new ArrayList<>();
+        for (AudioPlaybackConfiguration p : configs) kinds.add(p.getAudioAttributes().getUsage());
+        Collections.sort(kinds);
+        return kinds.toString();
+    }
     static void all(Suite s) {
+        s.test("playback observers", () -> {
+            AudioManager manager = s.getSystemService(AudioManager.class);
+            LinkedBlockingQueue<String> changes = new LinkedBlockingQueue<>();
+            AudioManager.AudioPlaybackCallback callback = new AudioManager.AudioPlaybackCallback() {
+                @Override public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
+                    changes.add(usages(configs));
+                }
+            };
+            manager.registerAudioPlaybackCallback(callback, new Handler(Looper.getMainLooper()));
+            AudioTrack a = loop(AudioManager.AUDIO_SESSION_ID_GENERATE), b = loop(a.getAudioSessionId());
+            try {
+                eq(usages(manager.getActivePlaybackConfigurations()), "[]");
+                a.play();
+                eq(changes.poll(2, TimeUnit.SECONDS), "[1]");
+                List<AudioPlaybackConfiguration> before = manager.getActivePlaybackConfigurations();
+                eq(usages(before), "[1]");
+                b.play();
+                a.pause();
+                eq(changes.poll(2, TimeUnit.SECONDS), "[1, 1]");
+                eq(changes.poll(2, TimeUnit.SECONDS), "[1]");
+                eq(usages(manager.getActivePlaybackConfigurations()), "[1]");
+                b.stop();
+                eq(changes.poll(2, TimeUnit.SECONDS), "[]");
+                eq(usages(before), "[1]");
+                a.play();
+                eq(changes.poll(2, TimeUnit.SECONDS), "[1]");
+                a.release();
+                eq(changes.poll(2, TimeUnit.SECONDS), "[]");
+                eq(usages(manager.getActivePlaybackConfigurations()), "[]");
+                manager.unregisterAudioPlaybackCallback(callback);
+                b.play();
+                eq(usages(manager.getActivePlaybackConfigurations()), "[1]");
+                eq(changes.poll(150, TimeUnit.MILLISECONDS), null);
+            } finally {
+                a.release(); b.release();
+                manager.unregisterAudioPlaybackCallback(callback);
+            }
+        });
+        if (Build.VERSION.SDK_INT == 32) s.test("player identity and routing", () -> {
+            AudioManager manager = s.getSystemService(AudioManager.class);
+            AudioTrack a = loop(AudioManager.AUDIO_SESSION_ID_GENERATE), b = loop(a.getAudioSessionId());
+            try {
+                a.play(); b.play();
+                Class<?> base = Class.forName("android.media.PlayerBase");
+                java.lang.reflect.Method update = base.getDeclaredMethod("baseUpdateAudioAttributes", AudioAttributes.class);
+                update.setAccessible(true);
+                AudioAttributes alarm = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build();
+                update.invoke(a, alarm);
+                eq(usages(manager.getActivePlaybackConfigurations()), "[1, 4]");
+                eq(manager.isMusicActive(), true);
+                b.pause();
+                eq(manager.isMusicActive(), false);
+                eq(usages(manager.getActivePlaybackConfigurations()), "[4]");
+                update.invoke(a, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build());
+                eq(manager.isMusicActive(), true);
+            } finally { a.release(); b.release(); }
+        });
+        s.test("selected playback session", () -> {
+            AudioManager manager = s.getSystemService(AudioManager.class);
+            MediaPlayer p = new MediaPlayer();
+            try {
+                int id = manager.generateAudioSessionId();
+                eq(id > 0 && id != p.getAudioSessionId(), true);
+                p.setAudioSessionId(id);
+                p.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build());
+                eq(p.getAudioSessionId(), id);
+                try (AssetFileDescriptor f = s.getResources().openRawResourceFd(R.raw.ogg_dua)) {
+                    p.setDataSource(f.getFileDescriptor(), f.getStartOffset(), f.getLength());
+                }
+                p.prepare();
+                p.setLooping(true);
+                p.start();
+                Thread.sleep(120);
+                eq(p.getAudioSessionId(), id);
+                eq(usages(manager.getActivePlaybackConfigurations()), "[1]");
+                p.reset();
+                eq(p.getAudioSessionId(), id);
+                eq(usages(manager.getActivePlaybackConfigurations()), "[]");
+                try (AssetFileDescriptor f = s.getResources().openRawResourceFd(R.raw.ogg_dua)) {
+                    p.setDataSource(f.getFileDescriptor(), f.getStartOffset(), f.getLength());
+                }
+                p.setLooping(false);
+                p.prepare();
+                CountDownLatch done = new CountDownLatch(1);
+                p.setOnCompletionListener(track -> done.countDown());
+                p.start();
+                eq(done.await(3, TimeUnit.SECONDS), true);
+                eq(usages(manager.getActivePlaybackConfigurations()), "[]");
+            } finally { p.release(); }
+        });
         s.test("SoundPool", () -> {
             SoundPool p = new SoundPool.Builder().setMaxStreams(2).build();
             BlockingQueue<Integer> l = new LinkedBlockingQueue<>(); int[] id = new int[FILES.length];

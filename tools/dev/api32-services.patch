@@ -199,6 +199,29 @@ diff --git a/java/tinydroid/Loud.java b/java/tinydroid/Loud.java
      /** Steps of each kind: calls, system, bell, music, alarm, notifications, Bluetooth calls, enforced, tones, speech, accessibility, assistant */
      private static final int[] MOST = { 5, 7, 7, 15, 7, 7, 15, 7, 15, 15, 15, 15 };
      /** Which of them go together on a phone */
+@@ -141,9 +146,13 @@
+         }
+     }
+-    public synchronized void playerEvent(int id, int state) {
++    public synchronized void playerSessionId(int id, int session) {
++        AudioPlaybackConfiguration p = players.get(id);
++        if (p != null && p.handleSessionIdEvent(session) && p.isActive()) changed(false);
++    }
++    public synchronized void playerEvent(int id, int state, int device) {
+         AudioPlaybackConfiguration p = players.get(id);
+         if (p == null) return;
+         boolean active = p.isActive();
+-        if (p.handleStateEvent(state) && (active || p.isActive())) changed(false);
++        if (p.handleStateEvent(state, device) && (active || p.isActive())) changed(false);
+     }
+     public synchronized void releasePlayer(int id) {
+@@ -152,5 +161,5 @@
+         boolean active = p.isActive();
+         players.remove(id);
+-        p.handleStateEvent(AudioPlaybackConfiguration.PLAYER_STATE_RELEASED);
++        p.handleStateEvent(AudioPlaybackConfiguration.PLAYER_STATE_RELEASED, AudioPlaybackConfiguration.PLAYER_DEVICEID_INVALID);
+         if (active) changed(true);
+     }
 diff --git a/java/tinydroid/Misc.java b/java/tinydroid/Misc.java
 index 48de8f7..775c680 100644
 --- a/java/tinydroid/Misc.java

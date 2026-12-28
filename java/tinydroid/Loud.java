@@ -88,7 +88,72 @@ public abstract class Loud extends IAudioService.Stub {
     public void setSpeakerphoneOn(IBinder b, boolean on) { speaker = on; }
     public boolean isMicrophoneMuted() { return deaf; }
     public void setMicrophoneMute(boolean on, String pkg, int user) { deaf = on; }
-    public int trackPlayer(PlayerBase.PlayerIdCard c) { return player++; }
+    // The framework owns the player objects. Only send anonymized snapshots
+    // through the public AudioManager API, even though Binder is in-process.
+    private final android.util.SparseArray<AudioPlaybackConfiguration> players = new android.util.SparseArray<>();
+    private final ArrayList<IPlaybackConfigDispatcher> listeners = new ArrayList<>();
+    private static native void changeUsage(int id, AudioAttributes attr);
+    // MediaPlayer already has a framework player. Its private mixer track
+    // must not show up as another app player, even if the session is shared.
+    private static final ThreadLocal<Boolean> internal = new ThreadLocal<>();
+    static AudioTrack output(AudioAttributes attr, AudioFormat format, int bytes, int session) {
+        internal.set(true);
+        try { return new AudioTrack(attr, format, bytes, AudioTrack.MODE_STREAM, session); }
+        finally { internal.remove(); }
+    }
+    public synchronized int trackPlayer(PlayerBase.PlayerIdCard card) {
+        int id = player++;
+        if (internal.get() == Boolean.TRUE) return id;
+        players.put(id, new AudioPlaybackConfiguration(card, id, Binder.getCallingUid(), Binder.getCallingPid()));
+        return id;
+    }
+    public synchronized java.util.List<AudioPlaybackConfiguration> getActivePlaybackConfigurations() {
+        ArrayList<AudioPlaybackConfiguration> active = new ArrayList<>();
+        for (int i = 0; i < players.size(); i++) {
+            AudioPlaybackConfiguration config = players.valueAt(i);
+            if (config.isActive()) active.add(AudioPlaybackConfiguration.anonymizedCopy(config));
+        }
+        return active;
+    }
+    public synchronized void registerPlaybackCallback(IPlaybackConfigDispatcher d) {
+        if (d != null && !listeners.contains(d)) listeners.add(d);
+    }
+    public synchronized void unregisterPlaybackCallback(IPlaybackConfigDispatcher d) { listeners.remove(d); }
+    // Snapshot before posting so a rapid start/pause does not lose the start.
+    // Never enter app code under the service lock or on the mixer thread.
+    private void changed(boolean flush) {
+        if (listeners.isEmpty()) return;
+        ArrayList<IPlaybackConfigDispatcher> targets = new ArrayList<>(listeners);
+        java.util.List<AudioPlaybackConfiguration> configs = getActivePlaybackConfigurations();
+        new Handler(Looper.getMainLooper()).post(() -> {
+            for (IPlaybackConfigDispatcher d : targets) {
+                synchronized (this) { if (!listeners.contains(d)) continue; }
+                try { d.dispatchPlaybackConfigChange(new ArrayList<>(configs), flush); }
+                catch (RemoteException e) { unregisterPlaybackCallback(d); }
+            }
+        });
+    }
+    public synchronized void playerAttributes(int id, AudioAttributes attr) {
+        AudioPlaybackConfiguration p = players.get(id);
+        if (p != null && p.handleAudioAttributesEvent(attr)) {
+            changeUsage(id, attr);
+            if (p.isActive()) changed(false);
+        }
+    }
+    public synchronized void playerEvent(int id, int state) {
+        AudioPlaybackConfiguration p = players.get(id);
+        if (p == null) return;
+        boolean active = p.isActive();
+        if (p.handleStateEvent(state) && (active || p.isActive())) changed(false);
+    }
+    public synchronized void releasePlayer(int id) {
+        AudioPlaybackConfiguration p = players.get(id);
+        if (p == null) return;
+        boolean active = p.isActive();
+        players.remove(id);
+        p.handleStateEvent(AudioPlaybackConfiguration.PLAYER_STATE_RELEASED);
+        if (active) changed(true);
+    }
 
     // ---- who has the word: the last one who has asked, and the one before when it is done ----
     private static class Word { String id; IAudioFocusDispatcher d; int gain, lost; AudioAttributes a; }

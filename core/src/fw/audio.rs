@@ -28,7 +28,7 @@ pub struct Track {
     part: f64, last: [i16; 2], before: [i16; 2], pos: u64, written: u64, vol: [f32; 2], under: u32, dry: bool,
     marker: u32, period: u32, peer: u32, params: u32,
     kind: usize, /* how loud each side was at last: what changes does so within a moment, or it would crack */ loud: Option<[f32; 2]>,
-    session: u32, chain: Option<Box<super::effects::Chain>>,
+    player: i32, session: u32, chain: Option<Box<super::effects::Chain>>,
 }
 #[derive(Default)]
 pub struct Audio { pub effects: super::effects::Effects, tracks: Vec<Rc<RefCell<Track>>>, at: u64, session: u32, out: Vec<i16>, /* how loud each kind of sound is: 0 to 1 */ levels: Option<[f32; 12]> }
@@ -191,6 +191,22 @@ fn write(vm: &mut Vm, a: A, bytes: &dyn Fn(&Vm) -> *const u8, n: usize, block: b
     Err(Trap::Block(Wait::Sleep))
 }
 pub fn register(n: &mut Nats) {
+    // A player ID belongs to one track. Several players can share the
+    // same effects session, so a session ID cannot identify a routing change.
+    n.class("Ltinydroid/Loud;");
+    n.n("changeUsage", |vm, a| {
+        let player = a.i(0);
+        if player <= 0 { return Ok(0); }
+        let stream = kind(vm, a.r(1));
+        for track in &vm.ext.fw.audio.tracks {
+            let mut t = track.borrow_mut();
+            if t.player == player {
+                t.kind = stream;
+                break;
+            }
+        }
+        Ok(0)
+    });
     n.class("Landroid/media/AudioSystem;");
     n.n("native_get_FCC_8", |_, _| Ok(8));
     n.n("getPrimaryOutputSamplingRate", |_, _| Ok(RATE as u64));
@@ -203,6 +219,10 @@ pub fn register(n: &mut Nats) {
     n.n("newAudioSessionId", |vm, _| { vm.ext.fw.audio.session += 8; Ok(vm.ext.fw.audio.session as u64) });
 
     n.class("Landroid/media/AudioTrack;");
+    n.n("native_setPlayerIId", |vm, a| {
+        if let Some(track) = of(vm, a) { track.borrow_mut().player = a.i(1); }
+        Ok(0)
+    });
     n.n("native_get_output_sample_rate", |_, _| Ok(RATE as u64));
     n.n("native_get_min_buff_size", |_, a| {
         let (r, c, f) = (a.i(0), a.i(1), a.u(2));
@@ -220,7 +240,7 @@ pub fn register(n: &mut Nats) {
         if !matches!(fmt, 2 | 3 | 4) { return Ok(-17i64 as u64); }
         if vm.heap.r32(a.r(9), 8) == 0 { vm.ext.fw.audio.session += 8; let s = vm.ext.fw.audio.session; vm.heap.w32(a.r(9), 8, s); }
         let peer = vm.global(a.r(1));
-        let mut t = Track { rate: r, own_rate: r, ch, fmt, cap: 0, st: St::Stopped, q: VecDeque::new(), fixed: if a.i(8) == 0 { Some(Rc::new(Pcm { ch: 2, v: vec![] })) } else { None }, at: 0, loops: (0, 0, 0), part: 0., last: [0; 2], before: [0; 2], pos: 0, written: 0, vol: [1.; 2], under: 0, dry: false, marker: 0, period: 0, peer, params: 0, kind: kind(vm, a.r(2)), loud: None, session: vm.heap.r32(a.r(9), 8), chain: None };
+        let mut t = Track { rate: r, own_rate: r, ch, fmt, cap: 0, st: St::Stopped, q: VecDeque::new(), fixed: if a.i(8) == 0 { Some(Rc::new(Pcm { ch: 2, v: vec![] })) } else { None }, at: 0, loops: (0, 0, 0), part: 0., last: [0; 2], before: [0; 2], pos: 0, written: 0, vol: [1.; 2], under: 0, dry: false, marker: 0, period: 0, peer, params: 0, kind: kind(vm, a.r(2)), loud: None, player: 0, session: vm.heap.r32(a.r(9), 8), chain: None };
         t.cap = (a.u(7) as usize / t.frame()).max(r as usize / 50);
         let t = Rc::new(RefCell::new(t));
         vm.ext.fw.audio.tracks.push(t.clone());
@@ -300,7 +320,7 @@ impl Voice {
     /// `fmt` as in AudioFormat: 2 for 16 bits, 3 for 8 bits, 4 for floats
     pub fn new(vm: &mut Vm, rate: u32, ch: u32, fmt: u32) -> Voice {
         advance(vm);
-        let t = Rc::new(RefCell::new(Track { rate, own_rate: rate, ch: ch.max(1), fmt, cap: usize::MAX, st: St::Stopped, q: VecDeque::new(), fixed: None, at: 0, loops: (0, 0, 0), part: 0., last: [0; 2], before: [0; 2], pos: 0, written: 0, vol: [1.; 2], under: 0, dry: false, marker: 0, period: 0, peer: 0, params: 0, kind: MUSIC, loud: None, session: 0, chain: None }));
+        let t = Rc::new(RefCell::new(Track { rate, own_rate: rate, ch: ch.max(1), fmt, cap: usize::MAX, st: St::Stopped, q: VecDeque::new(), fixed: None, at: 0, loops: (0, 0, 0), part: 0., last: [0; 2], before: [0; 2], pos: 0, written: 0, vol: [1.; 2], under: 0, dry: false, marker: 0, period: 0, peer: 0, params: 0, kind: MUSIC, loud: None, player: 0, session: 0, chain: None }));
         vm.ext.fw.audio.tracks.push(t.clone());
         Voice(t)
     }

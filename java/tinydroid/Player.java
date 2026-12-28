@@ -200,7 +200,7 @@ public final class Player implements Runnable {
     /** Pictures decoded before their time. */
     private static final int AHEAD = 2;
     private final Object ref; // what postEventFromNative wants
-    private final int session;
+    private volatile int session;
     private int state, stream = 3;
     private boolean loop, poked, quit, silent;
     private float volL = 1, volR = 1;
@@ -453,7 +453,7 @@ public final class Player implements Runnable {
         if ((aac != 0 || tune != 0) && go) {
             if (out == null) {
                 int mask = ch == 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
-                out = new AudioTrack(new AudioAttributes.Builder().setLegacyStreamType(stream).build(), new AudioFormat.Builder().setSampleRate(rate).setChannelMask(mask).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build(), rate / 4 * ch * 2, AudioTrack.MODE_STREAM, session);
+                out = Loud.output(new AudioAttributes.Builder().setLegacyStreamType(stream).build(), new AudioFormat.Builder().setSampleRate(rate).setChannelMask(mask).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build(), rate / 4 * ch * 2, session);
                 out.setStereoVolume(volL, volR);
             }
             while (true) {
@@ -536,8 +536,19 @@ public final class Player implements Runnable {
     static void native_setup(MediaPlayer p, Object ref) { all.put(p, new Player(ref, android.media.AudioSystem.newAudioSessionId())); }
     static void native_finalize(MediaPlayer p) { _release(p); }
     static void _release(MediaPlayer p) { Player x = all.remove(p); if (x != null) x.end(); }
+    private static volatile Method baseStop;
     static void _reset(MediaPlayer p) {
         Player x = of(p);
+        // reset() stops the native player without passing through stop().
+        // Update the framework as well so observers don't keep a stale entry.
+        try {
+            if (baseStop == null) {
+                Method stop = android.media.PlayerBase.class.getDeclaredMethod("baseStop");
+                stop.setAccessible(true);
+                baseStop = stop;
+            }
+            baseStop.invoke(p);
+        } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
         if (x.end()) return;
         // its thread hangs in something of the app: that one ends when it comes back, with what belongs to it, and has nothing to do with what comes now
         Player n = new Player(x.ref, x.session);
@@ -614,7 +625,16 @@ public final class Player implements Runnable {
     static int getVideoWidth(MediaPlayer p) { return of(p).width; }
     static int getVideoHeight(MediaPlayer p) { return of(p).height; }
     static int getAudioSessionId(MediaPlayer p) { return of(p).session; }
-    static void setAudioSessionId(MediaPlayer p, int id) { }
+    static void native_setAudioSessionId(MediaPlayer p, int id) { setAudioSessionId(p, id); }
+    static void setAudioSessionId(MediaPlayer p, int id) {
+        Player x = of(p);
+        synchronized (x) {
+            if (id < 0) throw new IllegalArgumentException("Negative audio session ID");
+            if (x.state != IDLE) throw new IllegalStateException("Select the audio session before setting a source");
+            // Session zero requests a generated ID. native_setup already allocated one.
+            if (id != 0) x.session = id;
+        }
+    }
     static PlaybackParams getPlaybackParams(MediaPlayer p) { return new PlaybackParams().setSpeed(of(p).state == STARTED ? 1 : 0).setPitch(1).setAudioFallbackMode(0); }
     static void setPlaybackParams(MediaPlayer p, PlaybackParams q) {
         Player x = of(p);
