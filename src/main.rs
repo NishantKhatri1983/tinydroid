@@ -28,6 +28,7 @@ struct Settings {
     audio: bool,
     legacy: bool,
     net: bool,
+    import: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -36,6 +37,7 @@ impl Default for Settings {
             audio: false,
             legacy: false,
             net: false,
+            import: false,
         }
     }
 }
@@ -154,7 +156,13 @@ fn phone_args(index: usize, s: Settings) -> Vec<String> {
     );
     a
 }
-fn video(path: &Path, data: &Path, ext: &str) -> io::Result<String> {
+fn video(
+    cmd: &mut Command,
+    path: &Path,
+    data: &Path,
+    ext: &str,
+    import: bool,
+) -> io::Result<String> {
     let folder = data.join("storage/emulated/0/Movies");
     fs::create_dir_all(&folder)?;
     let stamp = SystemTime::now()
@@ -163,12 +171,25 @@ fn video(path: &Path, data: &Path, ext: &str) -> io::Result<String> {
         .as_nanos();
     let name = format!("dl-{stamp}.{ext}");
     let dst = folder.join(&name);
-    let mut input = fs::File::open(path)?;
-    let mut output = fs::File::create_new(&dst)?;
-    if let Err(e) = io::copy(&mut input, &mut output) {
-        drop(output);
-        let _ = fs::remove_file(dst);
-        return Err(e);
+    if import {
+        let mut input = fs::File::open(path)?;
+        let mut output = fs::File::create_new(&dst)?;
+        if let Err(e) = io::copy(&mut input, &mut output) {
+            drop(output);
+            let _ = fs::remove_file(dst);
+            return Err(e);
+        }
+    } else {
+        if dst.try_exists()? {
+            return Err(err(
+                "A file with this name already exists. Try opening the video again.",
+            ));
+        }
+        let path = path.canonicalize()?;
+        let path = path
+            .to_str()
+            .ok_or_else(|| err("Unsupported Windows path. Use Keep a copy."))?;
+        cmd.arg("--video-file").arg(format!("{name}={path}"));
     }
     Ok(format!(
         "{MX} intent:///storage/emulated/0/Movies/{name}#Intent;scheme=file;type=video/{ext};action=android.intent.action.VIEW;component=com.mxtech.videoplayer.qt/com.mxtech.videoplayer.ad.ActivityScreen;end"
@@ -243,7 +264,8 @@ fn local(base: &Path, t: Target, s: Settings) -> io::Result<Command> {
                         if !s.net {
                             c.env("TINYDROID_BROWSER", "").env("TINYDROID_WEBVIEW2", "");
                         }
-                        c.arg("--open").arg(video(&p, &data, &ext)?);
+                        let intent = video(&mut c, &p, &data, &ext, s.import)?;
+                        c.arg("--open").arg(intent);
                     }
                     _ => {
                         return Err(err(
@@ -326,6 +348,7 @@ fn main() {
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--sound") => s.audio = true,
+            Some("--import") => s.import = true,
             Some("--window") => s.full = false,
             Some("--android11") => s.legacy = true,
             Some("--net") => s.net = true,
@@ -488,6 +511,51 @@ mod tests {
         fs::remove_dir_all(d).unwrap();
     }
 
+    #[test]
+    fn direct_playback_and_explicit_import() {
+        let d = env::temp_dir().join(format!("droidlaunch-movies-{}", std::process::id()));
+        fs::create_dir_all(d.join("native32/system")).unwrap();
+        fs::create_dir_all(d.join("td32/data/app/com.mxtech.videoplayer.qt")).unwrap();
+        let path = d.join("a = b.MP4");
+        fs::write(&path, b"movie").unwrap();
+        let movies = d.join("td32/storage/emulated/0/Movies");
+        for import in [false, true] {
+            let cmd = local(
+                &d,
+                Target::File(path.clone()),
+                Settings {
+                    import,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let args = cmd
+                .get_args()
+                .map(|a| a.to_str().unwrap())
+                .collect::<Vec<_>>();
+            let intent = args.last().unwrap();
+            let name = intent
+                .split("/Movies/")
+                .nth(1)
+                .unwrap()
+                .split('#')
+                .next()
+                .unwrap();
+            assert!(!intent.contains("a = b"));
+            assert_eq!(movies.read_dir().unwrap().count(), usize::from(import));
+            if import {
+                assert!(!args.contains(&"--video-file"));
+                assert_eq!(fs::read(movies.join(name)).unwrap(), b"movie");
+            } else {
+                let index = args.iter().position(|s| *s == "--video-file").unwrap();
+                let (alias, source) = args[index + 1].split_once('=').unwrap();
+                assert_eq!(alias, name);
+                assert_eq!(Path::new(source), path.canonicalize().unwrap());
+                assert!(!args.contains(&"--share"));
+            }
+        }
+        fs::remove_dir_all(d).unwrap();
+    }
     #[test]
     fn local_switches() {
         let d = env::temp_dir().join(format!("droidlaunch-test-{}", std::process::id()));

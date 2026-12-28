@@ -69,6 +69,7 @@ fn start(h: HWND, t: Target) {
         audio: check(2),
         legacy: check(3),
         net: check(4),
+        import: check(5),
     };
     let desktop_arg = match t {
         Target::TapoPc => Some("--tapo-pc"),
@@ -185,6 +186,7 @@ unsafe extern "system" fn events(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                         14 => {
                             let settings = Settings {
                                 net: true,
+                                import: false,
                                 full: SendMessageW(GetDlgItem(h, 1), BM_GETCHECK, 0, 0) == 1,
                                 audio: SendMessageW(GetDlgItem(h, 2), BM_GETCHECK, 0, 0) == 1,
                                 legacy: false,
@@ -299,7 +301,7 @@ pub fn show(s: Settings) {
         let add = |id: usize, text: &str, x, y, width, height| {
             let (typ, style) = match id {
                 0 | 99 => ("STATIC", 0),
-                1..=4 => ("BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
+                1..=5 => ("BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
                 _ => ("BUTTON", WS_TABSTOP),
             };
             let control = CreateWindowExW(
@@ -327,6 +329,7 @@ pub fn show(s: Settings) {
                 2 => s.audio,
                 3 => s.legacy,
                 4 => s.net,
+                5 => s.import,
                 _ => false,
             } {
                 SendMessageW(control, BM_SETCHECK, 1, 0);
@@ -335,7 +338,8 @@ pub fn show(s: Settings) {
         add(1, "Full screen", 22, 16, 165, 26);
         add(2, "Laptop sound", 204, 16, 165, 26);
         add(14, "MX Quiet online", 376, 12, 174, 36);
-        add(99, "On this PC", 22, 58, 520, 30);
+        add(99, "On this PC", 22, 58, 310, 30);
+        add(5, "Keep a video copy", 376, 58, 175, 30);
         add(
             0,
             "Android 12L by default. Drop a trusted APK, split archive or video here.",
@@ -346,7 +350,7 @@ pub fn show(s: Settings) {
         );
         add(10, "Open APK or ZIP…", 22, 126, 170, 42);
         add(13, "MX Quiet", 201, 126, 166, 42);
-        add(11, "Import video…", 376, 126, 174, 42);
+        add(11, "Play video…", 376, 126, 174, 42);
         add(12, "Android home", 22, 179, 170, 37);
         add(3, "Android 11", 206, 185, 135, 26);
         add(4, "Allow network", 376, 185, 175, 26);
