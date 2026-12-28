@@ -106,16 +106,18 @@ pub enum App {
 }
 
 impl App {
-    fn package(self) -> &'static str {
+    fn destination(self) -> (&'static str, &'static str) {
         match self {
-            Self::Store => "com.android.vending",
-            Self::Tapo => "com.tplink.iot",
+            Self::Store => ("-p", "com.android.vending"),
+            // Tapo 3.23 resolves through PackageManager but rejects a package-only launch.
+            Self::Tapo => ("-n", "com.tplink.iot/.view.welcome.StartupActivity"),
         }
     }
 }
 
 fn open_app(adb: &Path, name: &str, app: App) -> io::Result<()> {
     verify_target(adb, name)?;
+    let (selector, target) = app.destination();
     let result = adb_query(
         adb,
         &[
@@ -128,8 +130,10 @@ fn open_app(adb: &Path, name: &str, app: App) -> io::Result<()> {
             "android.intent.action.MAIN",
             "-c",
             "android.intent.category.LAUNCHER",
-            "-p",
-            app.package(),
+            "-f",
+            "0x10200000",
+            selector,
+            target,
         ],
     )?;
     if result.contains("Error:") || !result.contains("Starting:") {
@@ -226,8 +230,11 @@ mod tests {
     }
     #[test]
     fn launch_configuration() {
-        assert_eq!(App::Tapo.package(), "com.tplink.iot");
-        assert_eq!(App::Store.package(), "com.android.vending");
+        assert_eq!(
+            App::Tapo.destination(),
+            ("-n", "com.tplink.iot/.view.welcome.StartupActivity")
+        );
+        assert_eq!(App::Store.destination(), ("-p", "com.android.vending"));
         let quiet = options(false, false);
         assert!(!quiet.contains(&"-lowram"));
         let light = options(false, true);
