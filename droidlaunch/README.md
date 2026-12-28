@@ -4,7 +4,8 @@ Windows x64 launcher written in Rust. The native window uses the Windows message
 
 ## Running an app
 
-- Drag a trusted APK, split archive or video onto DroidLaunch. The file picker also accepts APK, XAPK, APKM, APKS and ZIP. Files ending in .mp4, .mkv, .webm, .mov, .avi or .m4v are copied to the Android 12L Movies folder before opening in MX Quiet. Remove unwanted imports there to reclaim disk space.
+- Drag a trusted APK, split archive or video onto DroidLaunch. The file picker also accepts APK, XAPK, APKM, APKS and ZIP. **Play video** accepts .mp4, .mkv, .webm, .mov, .avi and .m4v files. MX Quiet reads the selected file through a temporary read-only Movies entry. Only that file is mapped. Close the player before editing or moving the original. MX can still save its own history or cache. The Windows source path is present in the local process arguments.
+- Select **Keep a video copy** or pass `--import` to copy a video to Android 12L Movies for later use. Removing that copy leaves the original on your PC. Use the matching Windows runtime with `--video-file` support for direct playback.
 - In **Pinned apps**, use **+ Add APK** to save a trusted package in one of five slots. Click its button to launch with the current Android version, network, full screen and sound settings. **Unpin** removes the shortcut and leaves the package untouched. These slots store local paths in the `pins` directory beside the launcher. Moving a package requires pinning its new location. Pinning does not verify the publisher or protect against replacement of the file.
 - Opening an offline local video starts MX without the optional Chrome and WebView2 helpers for that session. Embedded web pages will be unavailable until you reopen the app normally. The MX catalog, other APKs and network-enabled imports retain their normal web support.
 - Choose **MX Quiet online** to launch Android 12L with networking. Select **Video** in MX, then a show. The regular **MX Quiet** button follows the Allow network setting. Standalone APKs start offline by default.
@@ -44,6 +45,8 @@ The Store and the Google email prompt were verified on a clean test profile. Acc
 ## Shortcuts
 
 ```text
+DroidLaunch.exe "C:\Videos\example.mp4"
+DroidLaunch.exe --import "C:\Videos\example.mp4"
 DroidLaunch.exe --mx --net
 DroidLaunch.exe --mx --net --sound
 DroidLaunch.exe --window --android11 --home
