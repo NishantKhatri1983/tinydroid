@@ -5,7 +5,7 @@
 use super::font::unit;
 use super::words::{self, ends, which};
 use super::hyphen::{cuts, Edit};
-use crate::uchar::{w16, w32, Table};
+use crate::uchar::{w16, w32, Table, Trie};
 
 /// The character that ends at `i`, and how many units it takes
 fn before(t: &[u16], i: usize) -> (u32, usize) { if i >= 2 && t[i - 1] & 0xfc00 == 0xdc00 && t[i - 2] & 0xfc00 == 0xd800 { unit(t, i - 2) } else { (t[i - 1] as u32, 1) } }
@@ -13,19 +13,48 @@ fn before(t: &[u16], i: usize) -> (u32, usize) { if i >= 2 && t[i - 1] & 0xfc00 
 
 /// One set of rules: a table of states, and one that knows the class of every character.
 #[derive(Clone, Copy)]
-pub struct Rules { d: &'static [u8], rows: usize, row: usize, head: bool, of: Table }
+pub struct Rules { d: &'static [u8], rows: usize, row: usize, head: bool, of: Categories }
+#[derive(Clone, Copy)]
+enum Categories {
+    // Format 5 marks dictionary characters in the high bits of each value.
+    V5(Table),
+    // Format 6 puts them last and can store the state machine in bytes.
+    V6 { trie: Trie, dictionary: usize, bytes: bool },
+}
 impl Rules {
     /// `d`: a piece of ICU's data file, from its first byte on
     pub fn open(d: &'static [u8]) -> Option<Rules> {
         if d.len() < 200 { return None; }
         let r = w16(d, 0);
-        if w32(d, r) != 0xb1a0 || d[r + 4] != 5 { return None; }
+        if r + 40 > d.len() || w32(d, r) != 0xb1a0 { return None; }
+        crate::mem::at(d, r + 4, 1);
         let (f, t) = (r + w32(d, r + 16), r + w32(d, r + 32));
-        Some(Rules { d, rows: f + 16, row: w32(d, f + 4), head: w32(d, f + 8) & 2 != 0, of: Table::new(d, t) })
+        if f + 20 > d.len() || t + 16 > d.len() { return None; }
+        let (states, row, classes) = (w32(d, f), w32(d, f + 4), w32(d, r + 12));
+        let (of, header, flags, stride) = match d[r + 4] {
+            5 if w32(d, t) == 0x54726932 =>
+                (Categories::V5(Table::new(d, t)), 16, w32(d, f + 8), (classes + 4) * 2),
+            6 if w32(d, t) == 0x54726933 && matches!(w16(d, t + 4) & 7, 0 | 2) => {
+                let flags = w32(d, f + 16);
+                let bytes = flags & 4 != 0;
+                let of = Categories::V6 { trie: Trie::new(d, t), dictionary: w32(d, f + 8), bytes };
+                (of, 20, flags, (classes + 3) * if bytes { 1 } else { 2 })
+            }
+            _ => return None,
+        };
+        if states < 2 || row != stride || states > (d.len() - f - header) / row { return None; }
+        Some(Rules { d, rows: f + header, row, head: flags & 2 != 0, of })
     }
-    fn class(&self, c: u32) -> usize { self.of.get(c) & 0x3fff }
+    fn class(&self, c: u32) -> usize {
+        match self.of { Categories::V5(t) => t.get(c) & 0x3fff, Categories::V6 { trie, .. } => trie.get(c) }
+    }
     /// A dictionary should have a look.
-    fn spaceless(&self, c: u16) -> bool { self.of.get(c as u32) & 0x4000 != 0 }
+    fn spaceless(&self, c: u16) -> bool {
+        match self.of {
+            Categories::V5(t) => t.get(c as u32) & 0x4000 != 0,
+            Categories::V6 { trie, dictionary, .. } => trie.get(c as u32) >= dictionary,
+        }
+    }
     /// The first place after `from` where the rules allow a cut. `from` is such a place itself.
     pub fn next(&self, t: &[u16], from: usize) -> usize {
         if from >= t.len() { return t.len(); }
@@ -33,14 +62,22 @@ impl Rules {
         let (mut i, mut end) = (from + n, from);
         // places that count only if what comes behind them fits too
         let mut maybe: Vec<(usize, usize)> = vec![];
+        let (first, accept, bytes) = match self.of {
+            Categories::V5(_) => (4, 0xffff, false),
+            Categories::V6 { bytes, .. } => (3, 1, bytes),
+        };
+        let field = |r: usize, k: usize| if bytes {
+            crate::mem::at(self.d, r + k, 1);
+            self.d[r + k] as usize
+        } else { w16(self.d, r + k * 2) };
         let mut r = self.rows + self.row;
         let (mut head, mut over) = (self.head, false);
         loop {
             let k = if head { 2 } else if over { 1 } else { self.class(c) };
-            let s = w16(self.d, r + 8 + k * 2);
+            let s = field(r, first + k);
             r = self.rows + s * self.row;
-            let (fits, look) = (w16(self.d, r), w16(self.d, r + 2));
-            if fits == 0xffff { if !head { end = i; } } else if fits != 0 { if let Some(m) = maybe.iter().find(|m| m.0 == fits) { return m.1; } }
+            let (fits, look) = (field(r, 0), field(r, 1));
+            if fits == accept { if !head { end = i; } } else if fits != 0 { if let Some(m) = maybe.iter().find(|m| m.0 == fits) { return m.1; } }
             if look != 0 { match maybe.iter_mut().find(|m| m.0 == look) { Some(m) => m.1 = i, None => maybe.push((look, i)) } }
             if s == 0 || over { break; }
             if head { head = false; continue; }
@@ -355,13 +392,32 @@ impl Para<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn data(p: &str, name: &str) -> &'static [u8] {
+        let dir = format!("{p}/apex/com.android.i18n/etc/icu");
+        let version = if std::path::Path::new(&dir).join("icudt68l.dat").is_file() { 68 } else { 66 };
+        Box::leak(std::fs::read(format!("{dir}/{name}{version}l.dat")).unwrap().into_boxed_slice())
+    }
     /// Needs a system image: TINYDROID_SYS=<image>
     fn rules(n: &str) -> Option<Rules> {
         let p = std::env::var("TINYDROID_SYS").ok()?;
-        let d: &'static [u8] = Box::leak(std::fs::read(p + "/apex/com.android.i18n/etc/icu/icudt66l.dat").unwrap().into_boxed_slice());
+        let d: &'static [u8] = data(&p, "icudt");
         Some(Rules::open(crate::natives::bundle::item(d, &format!("brkitr/{n}.brk")).unwrap()).unwrap())
     }
     fn u(s: &str) -> Vec<u16> { s.encode_utf16().collect() }
+    #[test]
+    fn line_and_character_rules() {
+        let Some(line) = rules("line") else { return };
+        assert!(line.spaceless(0x0e21));
+        assert!(!line.spaceless(b'a' as u16));
+        for n in ["line", "line_cj", "line_normal", "line_normal_cj", "line_loose", "line_loose_cj"] {
+            let r = rules(n).unwrap();
+            assert_eq!(r.next(&u("one two"), 0), 4, "{n}");
+            assert_eq!(r.next(&u("\u{3042}\u{3001}\u{3042}"), 0), 2, "{n}");
+        }
+        let chars = rules("char").unwrap();
+        let t = u("\u{915}\u{93f}\u{915}");
+        assert_eq!(Clusters::new(chars).cursor(&t, None, 0, t.len(), 0, 0), 2);
+    }
     #[test]
     fn letters() {
         let Some(r) = rules("char") else { return };
@@ -419,7 +475,7 @@ mod tests {
     #[test]
     fn widths() {
         let Ok(p) = std::env::var("TINYDROID_SYS") else { return };
-        crate::uchar::open(Box::leak(std::fs::read(p + "/apex/com.android.i18n/etc/icu/icudt66l.dat").unwrap().into_boxed_slice())).unwrap();
+        crate::uchar::open(data(&p, "icudt")).unwrap();
         for (c, w) in [('a', 4), ('§', 1), ('é', 1), ('ﾊ', 2), ('Ａ', 3), ('漢', 5), ('한', 5), ('ب', 0), ('😀', 5)] { assert_eq!(crate::uchar::wide(c as u32), w, "{c}"); }
     }
     #[test]
@@ -436,7 +492,7 @@ mod tests {
     #[test]
     fn spaceless() {
         let (Ok(p), Ok(l)) = (std::env::var("TINYDROID_SYS"), std::env::var("TINYDROID_WORDS")) else { return };
-        let map = |n: &str| -> &'static [u8] { Box::leak(std::fs::read(format!("{p}/apex/com.android.i18n/etc/icu/{n}66l.dat")).unwrap().into_boxed_slice()) };
+        let map = |n: &str| -> &'static [u8] { data(&p, n) };
         let (first, world) = (map("icudt"), map("world"));
         crate::uchar::open(first).unwrap();
         let r = Rules::open(crate::natives::bundle::item(first, "brkitr/line.brk").unwrap());

@@ -260,10 +260,10 @@ fn says(c: u32, p: u32) -> Option<u32> {
 
 /// Another kind of table that ICU has, with a number for every character; `last`: how many entries it has, `high`: where one number holds for all that follow
 #[derive(Clone, Copy)]
-struct Trie { d: &'static [u8], ix: usize, data: usize, wide: bool, high: u32, last: usize, small: bool }
+pub(crate) struct Trie { d: &'static [u8], ix: usize, data: usize, wide: bool, high: u32, last: usize, small: bool }
 impl Trie {
-    fn new(d: &'static [u8], t: usize) -> Trie { let o = w16(d, t + 4); let n = w16(d, t + 6); Trie { d, ix: t + 16, data: t + 16 + n * 2, wide: o & 7 == 0, high: (w16(d, t + 14) as u32) << 9, last: (o & 0xf000) << 4 | w16(d, t + 8), small: o >> 6 & 3 != 0 } }
-    fn get(&self, c: u32) -> usize {
+    pub(crate) fn new(d: &'static [u8], t: usize) -> Trie { let o = w16(d, t + 4); let n = w16(d, t + 6); Trie { d, ix: t + 16, data: t + 16 + n * 2, wide: o & 7 == 0, high: (w16(d, t + 14) as u32) << 9, last: (o & 0xf000) << 4 | w16(d, t + 8), small: o >> 6 & 3 != 0 } }
+    pub(crate) fn get(&self, c: u32) -> usize {
         let ix = |i: usize| w16(self.d, self.ix + i * 2);
         let c = c as usize;
         let i = if c < if self.small { 0x1000 } else { 0x10000 } { ix(c >> 6) + (c & 63) } else if c as u32 >= self.high { self.last - 2 } else {

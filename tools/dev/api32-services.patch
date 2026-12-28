@@ -33,6 +33,40 @@ index ff84e69..5b381c8 100644
          } catch (RemoteException e) { throw new RuntimeException(e); }
          Boot.clock();
          Setelan.moved();
+@@ -70,6 +70,11 @@
+         i.putExtra("level", 80); i.putExtra("scale", 100); i.putExtra("status", 3); i.putExtra("health", 2); i.putExtra("plugged", 0); i.putExtra("present", true); i.putExtra("voltage", 3900); i.putExtra("temperature", 280); i.putExtra("technology", "Li-ion");
+         return i;
+     }
++    @Override
++    public Intent registerReceiverWithFeature(IApplicationThread c, String pkg, String feat, String receiverId, IIntentReceiver r, IntentFilter f, String perm, int user, int flags) {
++        // The local registry keys receivers by binder identity.
++        return registerReceiverWithFeature(c, pkg, feat, r, f, perm, user, flags);
++    }
+     public Intent registerReceiverWithFeature(IApplicationThread c, String pkg, String feat, IIntentReceiver r, IntentFilter f, String perm, int user, int flags) {
+         Intent sticky = null;
+         if (f.hasAction(Intent.ACTION_BATTERY_CHANGED)) sticky = battery();
+@@ -83,6 +88,10 @@
+     public Intent registerReceiver(IApplicationThread c, String pkg, IIntentReceiver r, IntentFilter f, String perm, int user, int flags) { return registerReceiverWithFeature(c, pkg, null, r, f, perm, user, flags); }
+     public void unregisterReceiver(IIntentReceiver r) { synchronized (recs) { for (int i = recs.size() - 1; i >= 0; i--) if (recs.get(i).r.asBinder() == r.asBinder()) recs.remove(i); } }
+     public int broadcastIntentWithFeature(IApplicationThread c, String feat, Intent i, String type, IIntentReceiver done, int code, String data, Bundle ex, String[] perms, int op, Bundle opts, boolean serialized, boolean sticky, int user) {
++        return broadcastIntentWithFeature(c, feat, i, type, done, code, data, ex, perms, null, null, op, opts, serialized, sticky, user);
++    }
++    @Override
++    public int broadcastIntentWithFeature(IApplicationThread c, String feat, Intent i, String type, IIntentReceiver done, int code, String data, Bundle ex, String[] perms, String[] excludedPerms, String[] excludedPkgs, int op, Bundle opts, boolean serialized, boolean sticky, int user) {
+         i = new Intent(i);
+         ArrayList<Rec> here = new ArrayList<>();
+         boolean mine = i.getPackage() == null || i.getPackage().equals(Pm.get().app.packageName);
+@@ -97,6 +106,10 @@
+             named.add(r);
+         }
+         if (perms != null) for (String p : perms) if (!holds(p)) { here.clear(); named.clear(); }
++        // All local receivers belong to this app. The final result still
++        // reaches the sender when the recipient list is empty.
++        if (excludedPerms != null) for (String p : excludedPerms) if (holds(p)) { here.clear(); named.clear(); }
++        if (excludedPkgs != null) for (String p : excludedPkgs) if (Pm.get().app.packageName.equals(p)) { here.clear(); named.clear(); }
+         if (serialized) {
+             // one after the other, each with what the one before has made of it: those with the highest priority first
+             Turn t = new Turn();
 diff --git a/java/tinydroid/Atm.java b/java/tinydroid/Atm.java
 index 5a85142..9c1bd44 100644
 --- a/java/tinydroid/Atm.java
@@ -126,6 +160,21 @@ index aee2b26..61bd5f4 100644
              try { s.startJob(p); } catch (RemoteException e) { h.post(() -> end(this, true)); }
          }
      }
+diff --git a/java/tinydroid/Loud.java b/java/tinydroid/Loud.java
+--- a/java/tinydroid/Loud.java
++++ b/java/tinydroid/Loud.java
+@@ -13,6 +13,11 @@
+ /** How loud each kind of sound is, and who in the app has the word. The numbers lie in a file that the mixer reads as well (core/src/fw/audio.rs): they stay when another app comes. */
+ public abstract class Loud extends IAudioService.Stub {
+     private static final File FILE = new File("/data/system/volume");
++    @Override
++    public boolean isMusicActive(boolean remotely) {
++        return remotely ? AudioSystem.isStreamActiveRemotely(AudioManager.STREAM_MUSIC, 0)
++                        : AudioSystem.isStreamActive(AudioManager.STREAM_MUSIC, 0);
++    }
+     /** Steps of each kind: calls, system, bell, music, alarm, notifications, Bluetooth calls, enforced, tones, speech, accessibility, assistant */
+     private static final int[] MOST = { 5, 7, 7, 15, 7, 7, 15, 7, 15, 15, 15, 15 };
+     /** Which of them go together on a phone */
 diff --git a/java/tinydroid/Misc.java b/java/tinydroid/Misc.java
 index 48de8f7..775c680 100644
 --- a/java/tinydroid/Misc.java
@@ -188,9 +237,14 @@ diff --git a/java/tinydroid/Ops.java b/java/tinydroid/Ops.java
 index 0a50fbc..9b28bb3 100644
 --- a/java/tinydroid/Ops.java
 +++ b/java/tinydroid/Ops.java
-@@ -84,10 +84,10 @@ public abstract class Ops extends IAppOpsService.Stub {
+@@ -84,10 +84,15 @@ public abstract class Ops extends IAppOpsService.Stub {
      public int checkOperation(int op, int uid, String p) { int m = uid(p) >= 0 && uid(p) != uid ? AppOpsManager.MODE_ERRORED : mode(op, p); return m == AppOpsManager.MODE_FOREGROUND ? 0 : m; }
      public int checkOperationRaw(int op, int uid, String p) { return mode(op, p); }
++    @Override
++    public int checkOperationRaw(int op, int uid, String p, String attributionTag) {
++        int owner = uid(p);
++        return owner >= 0 && owner != uid ? AppOpsManager.MODE_ERRORED : mode(op, p);
++    }
      public int checkAudioOperation(int op, int usage, int uid, String p) { return checkOperation(op, uid, p); }
 -    public int noteOperation(int op, int uid, String p, String f, boolean async, String msg, boolean stack) {
 +    public android.app.SyncNotedAppOp noteOperation(int op, int uid, String p, String f, boolean async, String msg, boolean stack) {
@@ -202,7 +256,7 @@ index 0a50fbc..9b28bb3 100644
      }
      public int noteProxyOperation(int op, int uid, String p, String f, int proxy, String by, String byF, boolean async, String msg, boolean stack) { return /* the shell, which comes in the name of the app that runs */ uid < 10000 ? AppOpsManager.MODE_ALLOWED : checkOperation(op, uid, p); }
      public int startOperation(IBinder t, int op, int uid, String p, String f, boolean ifDefault, boolean async, String msg, boolean stack) {
-@@ -95,14 +95,14 @@ public abstract class Ops extends IAppOpsService.Stub {
+@@ -95,14 +100,14 @@ public abstract class Ops extends IAppOpsService.Stub {
          if (m == 0 || ifDefault && m == AppOpsManager.MODE_DEFAULT) {
              boolean first;
              synchronized (this) { first = busy.merge(p + " " + op, 1, Integer::sum) == 1; }
@@ -296,6 +350,17 @@ index ec24452..4f9d627 100644
      public Bundle call(String pkg, String feat, String auth, String method, String key, Bundle extras) {
          Bundle b = new Bundle();
          int i = method.indexOf('_');
+@@ -94,6 +97,10 @@ public abstract class Settings extends Binder implements IContentProvider {
+         return m.group(1) != null ? m.group(1) : m.group(2) != null ? m.group(2) : a != null && a.length == 1 ? a[0] : null;
+     }
+     public String getType(Uri u) { return u.getPathSegments().size() < 2 ? "vnd.android.cursor.dir/" + table(u) : "vnd.android.cursor.item/" + table(u); }
++    @Override
++    public Cursor query(AttributionSource source, Uri u, String[] proj, Bundle q, ICancellationSignal c) {
++        return query(source.getPackageName(), source.getAttributionTag(), u, proj, q, c);
++    }
+     public Cursor query(String pkg, String feat, Uri u, String[] proj, Bundle q, ICancellationSignal c) {
+         String t = table(u), n = name(u, q);
+         android.database.MatrixCursor m = new android.database.MatrixCursor(proj == null ? new String[] { "_id", "name", "value" } : proj);
 diff --git a/java/tinydroid/Shortcuts.java b/java/tinydroid/Shortcuts.java
 index ae17d4c..d86ce45 100644
 --- a/java/tinydroid/Shortcuts.java

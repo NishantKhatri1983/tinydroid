@@ -38,7 +38,9 @@ $env:TINYDROID_AUDIO = '0'
 .\target\release\tinydroid.exe suite.apk --sys ../image-12l --data ../suite-12l --offline --no-adb --prop debug.tes=typeface,bounds,pictures,bitmap,gradient,fonts,letters,lines,shapes --script "suite 20000; mem"
 ```
 
-Check the individual suite results. The tests cover font weights, system fallback for custom fonts, image regions and stroke antialiasing. On API 32 the image test also opens a second image at an offset and rejects a truncated asset. The letters filter includes transliteration and complex text layout. Some complex scripts still have layout differences.
+Check the individual suite results. The tests cover font weights, system fallback for custom fonts, image regions and stroke antialiasing. On API 32 the image test also opens a second image at an offset and rejects a truncated asset. The letters filter includes transliteration, cursor navigation and complex text layout. On Windows, add `--prop debug.fonts=windows` when using the system Segoe fonts, as in the Windows test runner. The suite then checks the expected Windows behavior for the Arabic lam-alef pair and missing flag and family emoji. Also run without that option to track differences from Android fonts.
+
+The Rust text engine reads ICU format 5 (Android 11) and format 6 (12L) directly from the mapped image. It uses the newer character trie, dictionary threshold and compact state rows on 12L. To check locale changes and ordered broadcasts, repeat the suite command with `--prop "debug.tes=one after the other,device in another place,settings of the device,tones"` in place of the first test filter. The 12L service adapter handles receiver registration and the revised broadcast method including package and permission exclusions. The additional filters cover settings queries with caller attribution, raw app operation modes and whether the guest mixer reports an active music stream. Keep `TINYDROID_AUDIO=0` set during this test. Rebuild the image to pick up the adapter changes.
 
 ## Windows playback
 
