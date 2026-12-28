@@ -6,6 +6,7 @@ use std::{
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
+mod play;
 mod ui;
 const MX: &str = "/data/app/com.mxtech.videoplayer.qt";
 const ADB: &str = r"C:\Program Files\Android\platform-tools\adb.exe";
@@ -43,15 +44,75 @@ enum Target {
     Live,
     File(PathBuf),
     Phone(usize),
+    GooglePlay,
+    ClashPc,
 }
 fn err(s: &str) -> io::Error {
     io::Error::other(s)
+}
+fn adb_path() -> io::Result<PathBuf> {
+    let installed = PathBuf::from(ADB);
+    if installed.is_file() {
+        return Ok(installed);
+    }
+    env::var_os("ANDROID_HOME")
+        .map(PathBuf::from)
+        .map(|p| p.join("platform-tools/adb.exe"))
+        .filter(|p| p.is_absolute() && p.is_file())
+        .ok_or_else(|| err("Install Android SDK platform tools or set ANDROID_HOME."))
+}
+fn adb_query(adb: &Path, args: &[&str]) -> io::Result<String> {
+    use std::{
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let mut child = Command::new(adb)
+        .creation_flags(0x08000000)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if !status.success() {
+                return Err(err(
+                    "ADB request failed. Check the Android platform tools and device connection.",
+                ));
+            }
+            let output = child.wait_with_output()?;
+            return String::from_utf8(output.stdout).map_err(|_| err("Invalid response from ADB."));
+        }
+        if start.elapsed() >= Duration::from_secs(4) {
+            // End this query only. Other applications may share the ADB server.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err(
+                "ADB did not respond within four seconds. Verify the device connection and try again.",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(40))
+    }
 }
 fn device(text: &str) -> io::Result<&str> {
     let mut ids = text.lines().filter_map(|line| {
         let mut fields = line.split_whitespace();
         let id = fields.next()?;
-        (fields.next() == Some("device") && !id.starts_with("emulator-")).then_some(id)
+        if fields.next() != Some("device")
+            || id.starts_with("emulator-")
+            || id.starts_with("localhost:")
+            || id
+                .parse::<std::net::SocketAddr>()
+                .is_ok_and(|addr| addr.ip().is_loopback())
+            || fields.any(|f| {
+                f.starts_with("product:sdk_gphone")
+                    || f.starts_with("model:sdk_gphone")
+                    || f.starts_with("device:emu64")
+            })
+        {
+            return None;
+        }
+        Some(id)
     });
     let id = ids.next().ok_or_else(|| {
         err("Connect and authorize one Android phone for USB or wireless debugging.")
@@ -185,7 +246,7 @@ fn local(base: &Path, t: Target, s: Settings) -> io::Result<Command> {
                 }
             }
         }
-        Target::Phone(_) => unreachable!(),
+        Target::Phone(_) | Target::GooglePlay | Target::ClashPc => unreachable!(),
     }
     Ok(c)
 }
@@ -203,22 +264,29 @@ fn stop_view(base: &Path) -> io::Result<()> {
     Ok(())
 }
 fn run(t: Target, s: Settings) -> io::Result<()> {
+    match t {
+        Target::GooglePlay => return play::launch(s.audio),
+        Target::ClashPc => return ui::clash_pc(),
+        _ => {}
+    }
     let exe = env::current_exe()?;
     let root = exe.parent().unwrap();
     let base = root.join("../tinydroid-mx-test");
     let live = matches!(t, Target::Live);
     let phone = matches!(t, Target::Phone(_));
     let mut cmd = if let Target::Phone(i) = t {
-        let list = Command::new(ADB)
-            .creation_flags(0x08000000)
-            .arg("devices")
-            .output()?;
-        let devices = String::from_utf8_lossy(&list.stdout);
+        let adb = adb_path()?;
+        let devices = adb_query(&adb, &["devices", "-l"])?;
         let id = device(&devices)?;
         let dir = root.join("scrcpy-win64-v5.2");
+        if !dir.join("scrcpy.exe").is_file() {
+            return Err(err(
+                "Install the Windows scrcpy 5.2 package alongside DroidLaunch to use phone mode.",
+            ));
+        }
         let mut c = Command::new(dir.join("scrcpy.exe"));
         c.current_dir(dir)
-            .env("ADB", ADB)
+            .env("ADB", adb)
             .arg(format!("--serial={id}"))
             .args(phone_args(i, s));
         c
@@ -254,6 +322,11 @@ fn main() {
             Some("--home") => target = Some(Target::Home),
             Some("--mx") => target = Some(Target::Mx),
             Some("--live") => target = Some(Target::Live),
+            Some("--play") => target = Some(Target::GooglePlay),
+            Some("--clash-pc") => target = Some(Target::ClashPc),
+            Some("--check-play") => {
+                std::process::exit(if play::desktop(false).is_ok() { 0 } else { 1 })
+            }
             Some("--end-view") => {
                 let base = env::current_exe()
                     .unwrap()
@@ -290,7 +363,8 @@ fn main() {
     }
     if let Some(t) = target {
         if let Err(e) = run(t, s) {
-            ui::alert(&e.to_string())
+            ui::alert(&e.to_string());
+            std::process::exit(1);
         }
     } else {
         ui::show(s)
@@ -307,6 +381,15 @@ mod tests {
             "phone"
         );
         assert!(device("phone unauthorized\n").is_err());
+        assert!(device("127.0.0.1:5555 device\n[::1]:5555 device\nlocalhost:5555 device").is_err());
+        assert_eq!(
+            device("virtual device product:sdk_gphone64_x86_64\nphone device model:Phone").unwrap(),
+            "phone"
+        );
+        assert_eq!(
+            device("192.168.5.10:45678 device product:phone").unwrap(),
+            "192.168.5.10:45678"
+        );
         assert!(device("phone device\nother device\n").is_err());
     }
     #[test]

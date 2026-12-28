@@ -23,6 +23,24 @@ pub fn alert(s: &str) {
         );
     }
 }
+pub fn clash_pc() -> io::Result<()> {
+    let status = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            wide("open").as_ptr(),
+            wide(play::CLASH_URL).as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if status as isize <= 32 {
+        return Err(err(
+            "Windows could not open the Google Play Games listing in your browser.",
+        ));
+    }
+    Ok(())
+}
 fn pick(h: HWND, movie: bool) -> Option<PathBuf> {
     let filter = wide(if movie {
         "Video files\0*.mp4;*.mkv;*.webm;*.mov;*.avi;*.m4v\0"
@@ -52,6 +70,21 @@ fn start(h: HWND, t: Target) {
         legacy: check(3),
         net: check(4),
     };
+    if matches!(t, Target::GooglePlay) {
+        // Account services can take a minute to boot. Leave the UI responsive.
+        let result = env::current_exe().and_then(|exe| {
+            let mut worker = Command::new(exe);
+            worker.arg("--play");
+            if s.audio {
+                worker.arg("--sound");
+            }
+            worker.creation_flags(0x08000000).spawn()
+        });
+        if let Err(e) = result {
+            alert(&e.to_string())
+        }
+        return;
+    }
     if let Err(e) = run(t, s) {
         alert(&e.to_string())
     }
@@ -80,6 +113,8 @@ unsafe extern "system" fn events(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                                 alert(&e.to_string())
                             }
                         }
+                        15 => start(h, Target::GooglePlay),
+                        16 => start(h, Target::ClashPc),
                         i @ 20..=24 => start(h, Target::Phone(i - 20)),
                         _ => {}
                     }
@@ -130,7 +165,7 @@ pub fn show(s: Settings) {
             left: 0,
             top: 0,
             right: scale(574),
-            bottom: scale(454),
+            bottom: scale(572),
         };
         AdjustWindowRect(&mut rect, style, 0);
         let h = CreateWindowExW(
@@ -232,12 +267,23 @@ pub fn show(s: Settings) {
             535,
             26,
         );
-        add(99, "From your Android phone", 22, 273, 520, 30);
+        add(99, "Google Play on this PC", 22, 262, 520, 30);
+        add(
+            0,
+            "Separate Android 16 device. Sign in inside Play Store. Internet required.",
+            22,
+            297,
+            535,
+            24,
+        );
+        add(15, "Start Google Play device", 22, 330, 255, 39);
+        add(16, "Clash of Clans on PC (web)", 286, 330, 264, 39);
+        add(99, "From your Android phone", 22, 389, 520, 30);
         add(
             0,
             "Use an authorized phone for sign-in. Alt+F toggles full screen.",
             22,
-            307,
+            423,
             535,
             23,
         );
@@ -246,7 +292,7 @@ pub fn show(s: Settings) {
                 20 + i,
                 label,
                 22 + (i as i32 % 3) * 179,
-                339 + (i as i32 / 3) * 48,
+                455 + (i as i32 / 3) * 48,
                 170,
                 39,
             );
