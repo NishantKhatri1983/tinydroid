@@ -625,6 +625,14 @@ pub fn register(n: &mut Nats) {
     // nobody looks for faces here: there are none, and apps show the middle of a photo then
     n.class("Landroid/media/FaceDetector;");
     for f in ["nativeClassInit", "fft_initialize", "fft_detect", "fft_get_face", "fft_destroy"] { n.n(f, |_, _| Ok(0)); }
+    // Android 12's patterned ripple needs a programmable SkSL runtime.
+    // Use the framework's own software ripple path on our rasterizer.
+    n.class("Landroid/graphics/drawable/RippleDrawable;");
+    n.hook("drawPatterned(Landroid/graphics/Canvas;)V", |vm, a| {
+        let c = vm.boot("Landroid/graphics/drawable/RippleDrawable;");
+        let draw = vm.method(c, "drawSolid", "(Landroid/graphics/Canvas;)V");
+        Err(Trap::call(draw, &[a.r(0), a.r(1)]))
+    });
     n.class("Landroid/graphics/Shader;");
     n.n("nativeGetFinalizer", |_, _| Ok(crate::unshare::<Shader>()));
     fn cols(vm: &Vm, c: Ref, p: Ref) -> Vec<u32> { let v: Vec<u32> = (0..vm.heap.len(c)).map(|i| color_long(vm.heap.r64(c, 8 + i * 8) as i64)).collect(); let ps = if p == 0 { None } else { Some(far(vm, p)) };

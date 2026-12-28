@@ -250,7 +250,8 @@ pub fn register(n: &mut Nats) {
     n.n("nativeDispose", |_, _| Ok(0));
     n.n("nativeRelease", |_, _| Ok(0));
     n.n("nativeTransferTo", |vm, a| { let v = vm.get_field(a.r(0), "mPtr"); vm.set_field(a.r(1), "mPtr", v); vm.set_field(a.r(0), "mPtr", 0); Ok(0) });
-    n.n("nativeDup(J)J", |_, a| Ok(a.j(0) as u64));
+    // API 32 nativeDup is an instance method. Slot 0 holds the Java receiver.
+    n.n("nativeDup(J)J", |_, a| Ok(a.j(1) as u64));
     n.n("nativeDup(Landroid/view/InputChannel;)V", |vm, a| { let v = vm.get_field(a.r(0), "mPtr"); vm.set_field(a.r(1), "mPtr", v); Ok(0) });
     n.n("nativeReadFromParcel", |_, _| Ok(0));
     n.n("nativeWriteToParcel", |_, _| Ok(0));
@@ -259,8 +260,8 @@ pub fn register(n: &mut Nats) {
     n.class("Landroid/view/InputEventReceiver;");
     n.n("nativeInit", |vm, a| {
         let id = vm.get_field(a.r(1), "mPtr") as usize;
-        let g = vm.global(a.r(0));
         if id == 0 || id > vm.ext.fw.chans.len() { return Ok(0); }
+        let g = vm.global(a.r(0));
         let old = std::mem::replace(&mut vm.ext.fw.chans[id - 1], g);
         vm.drop_global(old);
         Ok(id as u64)

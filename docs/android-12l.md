@@ -33,6 +33,14 @@ Set `TINYDROID_FULLSCREEN=1` to start in full screen or `0` for a window. F11 an
 
 In a local test the five unchanged MX Quiet v6 splits installed together. A file VIEW intent opened the player, decoded H.264 frames advanced, and an AAC test tone produced nonzero PCM. No APKs, videos, SDK archives or generated images are included here.
 
+## Live viewing and the launcher
+
+The optional [DroidLaunch Windows utility](../droidlaunch/README.md) uses a local, single-viewer session. Set `TINYDROID_AUDIO=0` for silent browser and Windows sessions. If `TINYDROID_VIEW_LEASE` points to a marker file, the server checks once per second and flushes guest storage before exiting when the file is removed. Keep this file outside guest storage. Without this environment variable the original server lifecycle applies.
+
+The 12L service adapter includes the extended input-device constructor and connectivity callback signatures. Input channel duplication preserves the pointer from the correct instance-method slot. The rasterizer uses Android's solid ripple drawing path because patterned ripples require a programmable shader.
+
+For a manual regression check, use a fresh device profile with the unchanged five splits, enable networking and open the app's Video tab. During testing the catalog loaded, a free episode played and the seek bar moved to a new scene in landscape. Pressing Back should return to the catalog without a missing keyboard map or an exception while unregistering a network callback. Availability depends on the provider and region. No account was used.
+
 ## Limits
 
 - The ARM64 userspace, ICU transliteration supplement and some service implementations are inherited from Android 11. API 32 Keystore2, the game service, complete platform permission metadata, and asynchronous graphics transaction callbacks are incomplete. Keep private accounts and sensitive data out of this build.

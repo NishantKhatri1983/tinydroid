@@ -130,7 +130,30 @@ diff --git a/java/tinydroid/Misc.java b/java/tinydroid/Misc.java
 index 48de8f7..775c680 100644
 --- a/java/tinydroid/Misc.java
 +++ b/java/tinydroid/Misc.java
-@@ -199,9 +199,9 @@ public final class Misc {
+@@ -74,7 +74,7 @@ public final class Misc {
+                 kc.setAccessible(true);
+                 KeyCharacterMap m = kc.newInstance((long) (id + 2));
+                 boolean kb = id == -1;
+-                InputDevice d = (InputDevice) c.newInstance(id, 1, 0, kb ? "Virtual" : "Touch", 0, 0, kb ? "kbd" : "touch", false, kb ? InputDevice.SOURCE_KEYBOARD : InputDevice.SOURCE_TOUCHSCREEN, kb ? 2 : 0, m, false, false, false);
++                InputDevice d = (InputDevice) c.newInstance(id, 1, 0, kb ? "Virtual" : "Touch", 0, 0, kb ? "kbd" : "touch", false, kb ? InputDevice.SOURCE_KEYBOARD : InputDevice.SOURCE_TOUCHSCREEN, kb ? 2 : 0, m, false, false, false, false, false);
+                 return d;
+             } catch (Exception e) { android.util.Log.w("tinydroid", "input device", e); return null; }
+         }
+@@ -136,6 +136,13 @@ public final class Misc {
+         }
+         public NetworkRequest requestNetwork(NetworkCapabilities c, Messenger m, int to, IBinder b, int legacy, String pkg) { return ask(c, m, c == null ? NetworkRequest.Type.TRACK_DEFAULT : NetworkRequest.Type.REQUEST); }
+         public NetworkRequest listenForNetwork(NetworkCapabilities c, Messenger m, IBinder b, String pkg) { return ask(c, m, NetworkRequest.Type.LISTEN); }
++        public NetworkCapabilities getNetworkCapabilities(Network n, String pkg, String tag) { return getNetworkCapabilities(n, pkg); }
++        public NetworkRequest requestNetwork(int uid, NetworkCapabilities c, int type, Messenger m, int to, IBinder b, int legacy, int flags, String pkg, String tag) {
++            return requestNetwork(c, m, to, b, legacy, pkg);
++        }
++        public NetworkRequest listenForNetwork(NetworkCapabilities c, Messenger m, IBinder b, int flags, String pkg, String tag) {
++            return listenForNetwork(c, m, b, pkg);
++        }
+     }
+     /** Nobody saves data here, so an app may load what it likes in the background, too */
+     public abstract static class Policy extends INetworkPolicyManager.Stub { public int getRestrictBackgroundByCaller() { return ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED; } }
+@@ -199,9 +206,9 @@ public final class Misc {
              // an input method that works on something for another field has to forget it
              if (a != null && half) { half = false; Sys.host("typing 1"); }
              if (a != null) { ic = x; ei = a; field = x != null && a.inputType != 0 && (f & 2) != 0; shown &= x != null && a.inputType != 0; typing(); }
@@ -142,7 +165,7 @@ index 48de8f7..775c680 100644
          }
          public boolean showSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { Sys.host("ime 1"); shown = true; typing(); if (r != null) r.send(2, null); return true; }
          public boolean hideSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { Sys.host("ime 0"); shown = false; typing(); if (r != null) r.send(3, null); return true; }
-@@ -222,7 +222,7 @@ public final class Misc {
+@@ -222,7 +229,7 @@ public final class Misc {
          public StorageVolume[] getVolumeList(int uid, String pkg, int flags) {
              File f = new File("/storage/emulated/0");
              f.mkdirs();
@@ -151,7 +174,7 @@ index 48de8f7..775c680 100644
          }
          public VolumeInfo[] getVolumes(int flags) {
              VolumeInfo v = new VolumeInfo(VolumeInfo.ID_EMULATED_INTERNAL + ";0", VolumeInfo.TYPE_EMULATED, null, null), p = new VolumeInfo(VolumeInfo.ID_PRIVATE_INTERNAL, VolumeInfo.TYPE_PRIVATE, null, null);
-@@ -267,6 +267,9 @@ public final class Misc {
+@@ -267,6 +274,9 @@ public final class Misc {
          public ParceledListSlice getUriPermissions(String pkg, boolean in, boolean kept) { ArrayList<UriPermission> l = new ArrayList<>(); if (in) for (String s : read()) { String[] w = s.split(" ", 3); l.add(new UriPermission(Uri.parse(w[2]), Integer.parseInt(w[0]), Long.parseLong(w[1]))); } return new ParceledListSlice<>(l); }
      }
      public abstract static class Perm extends android.permission.IPermissionManager.Stub {

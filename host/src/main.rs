@@ -500,6 +500,10 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
         }
     };
     if let Some(w) = page {
+        let audible = std::env::var("TINYDROID_AUDIO").as_deref() != Ok("0");
+        // A desktop launcher can reclaim its own temporary, single-instance viewer
+        // by removing a marker outside the guest. No remote shutdown endpoint.
+        let lease = std::env::var_os("TINYDROID_VIEW_LEASE").map(std::path::PathBuf::from);
         // interactive: the screen is a page on this computer
         let mut next = std::time::Instant::now();
         let mut talk = if o.console { console::Talk::new(&mut m, 0) } else { None };
@@ -515,8 +519,12 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
             w.borrow_mut().pump(&mut m);
             let to = w.borrow_mut().open.take();
             if let Some(a) = to { become_(&a, "", t0.elapsed().as_secs_f64(), w.borrow().keep(), &mut m, &mut adb, &mut talk); }
-            { let mut s = sound.borrow_mut(); s.on = w.borrow().listening(); if s.pcm.len() >= 960 || !s.on { if s.on { w.borrow_mut().hear(&s.pcm); } s.pcm.clear(); } }
+            { let mut s = sound.borrow_mut(); s.on = audible && w.borrow().listening(); if s.pcm.len() >= 960 || !s.on { if s.on { w.borrow_mut().hear(&s.pcm); } s.pcm.clear(); } }
             let now = std::time::Instant::now();
+            if now >= next && lease.as_ref().is_some_and(|p| !p.is_file()) {
+                leave(&mut m);
+                return Ok(());
+            }
             if now >= next { next = now + std::time::Duration::from_secs(1); let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); w.borrow_mut().tell(&format!("mem {}{}", tr!("{0} MB RAM, {1} MB of it can't be released", (s.0 + 512) >> 10, (s.2 + 512) >> 10), if web == 0 { String::new() } else { format!("; {}", tr!("browser for web pages: {0} MB", (web + 512) >> 10)) })); }
             let d = adb.as_mut().map_or(d, |a| d.min(a.pump(&mut m)));
             let d = talk.as_mut().map_or(d, |t| d.min(t.pump(&mut m)));
