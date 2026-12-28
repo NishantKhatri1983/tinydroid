@@ -22,7 +22,17 @@ Build with stable Rust for Windows x64 using `cargo build --release --locked`. R
 | td32/data/app/com.mxtech.videoplayer.qt | User-supplied MX Quiet splits |
 | td30-launch | Separate Android 11 storage, created on demand |
 
-For optional phone mode, install the [official Windows scrcpy 5.2 release](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) under DroidLaunch/scrcpy-win64-v5.2, with Android platform tools at `C:\Program Files\Android\platform-tools`. Device selection rejects ambiguous connections. No APKs are installed by the phone buttons. Google Play services remain on the phone. This project does not bundle Google services or handle passwords, OTPs, DRM or device certification.
+For optional phone mode, install the [official Windows scrcpy 5.2 release](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) under DroidLaunch/scrcpy-win64-v5.2, with Android platform tools at `C:\Program Files\Android\platform-tools`. Device selection rejects ambiguous connections. No APKs are installed by the phone buttons. In phone mode, Google Play services remain on the phone. This project does not bundle Google services or handle passwords, OTPs, DRM or device certification.
+
+## Google Play on Windows
+
+Choose **Start Google Play device** or run `DroidLaunch.exe --play`. This opens the Play Store in a separate Android 16 emulator for local development and debugging. Enter account information only in Google's own window. Its apps and sign-in state stay in the desktop device, separate from TinyDroid and the live browser view. Closing the emulator preserves local data. The launcher does not read the sign-in fields.
+
+For a fresh machine, set `ANDROID_HOME` to an Android SDK with the emulator, platform tools, current command-line tools, a working JDK, hardware virtualization and the API 36 Google Play x86_64 system image installed through SDK Manager under the applicable terms. Run `.\Setup-Play.ps1` once in PowerShell. The script creates `DroidLaunch_Desktop_36` under your Windows profile and refuses to overwrite an existing device. Run `DroidLaunch.exe --check-play` to check the profile and image configuration without starting the device. Exit code 0 indicates a match.
+
+This mode requires internet access and uses two virtual CPUs and 2560 MiB of guest RAM. The emulator also uses host memory. It reserves emulator port 5588 and verifies the device name before starting the Store. Audio starts off. Pass `--play --sound` for playback at startup. Reopening an existing emulator preserves its sound setting. Microphone and cameras are disabled in the generated profile.
+
+The Store and the Google email prompt were verified on a clean test profile. Account authentication, OTP, purchases and individual game compatibility are unverified. Apps can require specific hardware, certification or a supported device. **Clash of Clans on PC (web)** opens the [Google Play Games listing](https://play.google.com/pc-store/games/details?id=com.supercell.clashofclans&sredirect=1) for the Windows version in your browser. It does not install the game.
 
 ## Shortcuts
 
