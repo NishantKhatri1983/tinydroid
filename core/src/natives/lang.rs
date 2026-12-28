@@ -624,9 +624,24 @@ pub fn register(n: &mut Nats) {
     n.class("Ldalvik/system/VMDebug;");
     for s in ["allowHiddenApiReflectionFrom", "isDebuggerConnected", "isDebuggingEnabled", "getLoadedClassCount", "startAllocCounting", "stopAllocCounting", "getAllocCount", "resetAllocCount", "getHeapSpaceStats", "lastDebuggerActivity"] { n.n(s, |_, _| Ok(0)); }
     n.n("getVmFeatureList", |vm, _| Ok(vm.arr_strs(&[]) as u64));
-    // art.gc.gc-count, gc-time, bytes-allocated, bytes-freed, blocking-gc-count, blocking-gc-time and two lists of how often in each time; nobody counts here
-    n.n("getRuntimeStatInternal", |vm, _| Ok(vm.str_new("0") as u64));
-    n.n("getRuntimeStatsInternal", |vm, _| Ok(vm.arr_strs(&["0"; 8].map(String::from)) as u64));
+    // 12L indexes ten entries even if the app only asks for the GC count.
+    // Keep the common Android 11 prefix. These are region-level allocation
+    // figures. We do not collect ART histograms or count individual objects.
+    fn runtime_stat(vm: &Vm, index: u32) -> u64 {
+        let heap = &vm.heap;
+        match index {
+            0 => heap.gcs as u64,
+            1 => heap.gc_ns / 1_000_000,
+            2 => heap.total_alloc,
+            3 => heap.total_alloc.saturating_sub(heap.used_regions() as u64 * RSIZE as u64),
+            _ => 0,
+        }
+    }
+    n.n("getRuntimeStatInternal", |vm, a| Ok(vm.str_new(&runtime_stat(vm, a.u(0)).to_string()) as u64));
+    n.n("getRuntimeStatsInternal", |vm, _| {
+        let values: [String; 10] = std::array::from_fn(|i| runtime_stat(vm, i as u32).to_string());
+        Ok(vm.arr_strs(&values) as u64)
+    });
     n.class("Ldalvik/system/ZygoteHooks;");
     for s in ["startZygoteNoThreadCreation", "stopZygoteNoThreadCreation", "nativePreFork", "nativePostZygoteFork", "nativePostForkChild"] { n.n(s, |_, _| Ok(0)); }
 

@@ -306,10 +306,35 @@ final class Tahan {
             eq(got, 10); c.release();
         });
         s.test("tahan: a surface released while a decoder ends", () -> {
-            java.lang.reflect.Method rest = Class.forName("tinydroid.Codec").getDeclaredMethod("rest", Surface.class); rest.setAccessible(true); SurfaceTexture x = new SurfaceTexture(0); Surface[] now = { new Surface(x) }; boolean[] over = { false }; Throwable[] bad = { null };
-            Thread t = new Thread(() -> { try { while (!over[0]) for (int i = 0; i < 50; i++) rest.invoke(null, now[0]); } catch (Throwable e) { bad[0] = e; } }); t.start();
-            for (long end = System.nanoTime() + 1_500_000_000L; System.nanoTime() < end && bad[0] == null; ) for (int i = 0; i < 50; i++) { Surface s1 = new Surface(x); now[0] = s1; s1.release(); }
-            over[0] = true; t.join(5000); x.release(); if (bad[0] != null) throw new AssertionError(bad[0]);
+            java.lang.reflect.Method rest = Class.forName("tinydroid.Codec").getDeclaredMethod("rest", Surface.class); rest.setAccessible(true); SurfaceTexture x = new SurfaceTexture(0);
+            // Keep the initial surface until the reader has stopped. The loop
+            // below only releases the replacements it publishes.
+            Surface initial = new Surface(x);
+            AtomicReference<Surface> now = new AtomicReference<>(initial);
+            AtomicReference<Throwable> bad = new AtomicReference<>();
+            AtomicBoolean over = new AtomicBoolean();
+            Thread t = new Thread(() -> {
+                try {
+                    while (!over.get()) for (int i = 0; i < 50; i++) rest.invoke(null, now.get());
+                } catch (Throwable e) { bad.set(e); }
+            });
+            t.start();
+            try {
+                for (long end = System.nanoTime() + 1_500_000_000L; System.nanoTime() < end && bad.get() == null; ) {
+                    for (int i = 0; i < 50; i++) {
+                        Surface s1 = new Surface(x);
+                        now.set(s1);
+                        s1.release();
+                    }
+                }
+            } finally {
+                over.set(true);
+                t.join(5000);
+                eq(t.isAlive(), false);
+                initial.release();
+                x.release();
+            }
+            if (bad.get() != null) throw new AssertionError(bad.get());
         });
     }
 }

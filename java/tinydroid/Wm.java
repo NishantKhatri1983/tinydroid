@@ -196,7 +196,12 @@ public abstract class Wm extends IWindowManager.Stub {
     Drag drag;
     IBinder drag(Win w, SurfaceControl s, float x, float y, float cx, float cy, android.content.ClipData data) {
         // without a finger there is nobody who could let go of it
-        if (w == null || drag != null || touch == null) return null;
+        if (w == null || drag != null || touch == null) {
+            // The session runs in-process. No Binder copy of the rejected
+            // drag shadow will be released by a separate window manager.
+            if (s != null) s.release();
+            return null;
+        }
         Drag g = new Drag();
         g.sc = s; g.cx = cx; g.cy = cy; g.data = data; g.x = x + w.frame.left; g.y = y + w.frame.top;
         // the finger belongs to what is dragged now. (The view may still be busy with the event that began it)

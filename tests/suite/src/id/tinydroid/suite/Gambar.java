@@ -79,7 +79,11 @@ final class Gambar {
             s.runOnUiThread(() -> { s.getWindow().addOnFrameMetricsAvailableListener(l, new android.os.Handler(android.os.Looper.getMainLooper())); s.getWindow().getDecorView().invalidate(); });
             Long t = q.poll(5, java.util.concurrent.TimeUnit.SECONDS); Suite.eq(t != null && t > 0, true);
             s.runOnUiThread(() -> s.getWindow().removeOnFrameMetricsAvailableListener(l));
-            Suite.eq(android.os.Debug.getRuntimeStats().containsKey("art.gc.gc-count"), true);
+            java.util.Map<String,String> stats = android.os.Debug.getRuntimeStats();
+            Suite.eq(stats.containsKey("art.gc.gc-count"), true);
+            Suite.eq(Long.parseLong(stats.get("art.gc.bytes-allocated")) > 0, true);
+            Suite.eq(Long.parseLong(android.os.Debug.getRuntimeStat("art.gc.bytes-allocated")) >= Long.parseLong(stats.get("art.gc.bytes-allocated")), true);
+            if (android.os.Build.VERSION.SDK_INT == 32) Suite.eq(stats.containsKey("art.gc.objects-allocated"), true);
         });
         s.test("a bitmap that says that nothing shines through", () -> {
             // its pixels say something else: they are taken as they are, whichever way it is drawn

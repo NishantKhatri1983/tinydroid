@@ -361,18 +361,19 @@ public class Suite extends Activity {
             android.graphics.SurfaceTexture a = new android.graphics.SurfaceTexture(tex[0]), b = new android.graphics.SurfaceTexture(false);
             a.setOnFrameAvailableListener(q -> one.incrementAndGet(), new android.os.Handler(h.getLooper())); b.setOnFrameAvailableListener(q -> two.incrementAndGet(), new android.os.Handler(h.getLooper()));
             MediaCodec c = MediaCodec.createByCodecName(new MediaCodecList(MediaCodecList.ALL_CODECS).findDecoderForFormat(MediaFormat.createVideoFormat("video/avc", 64, 48)));
-            c.configure(MediaFormat.createVideoFormat("video/avc", 64, 48), new android.view.Surface(a), null, 0); c.start();
+            android.view.Surface firstSurface = new android.view.Surface(a), secondSurface = new android.view.Surface(b);
+            c.configure(MediaFormat.createVideoFormat("video/avc", 64, 48), firstSurface, null, 0); c.start();
             MediaCodec.BufferInfo i = new MediaCodec.BufferInfo(); int in = 0, at = 0, n = 0;
             while (n < 6) {
                 int k = in < SIZES.length ? c.dequeueInputBuffer(1000) : -1;
                 if (k >= 0) { c.getInputBuffer(k).put(CLIP, at, SIZES[in]); c.queueInputBuffer(k, 0, SIZES[in], TIMES[in] * 40000, 0); at += SIZES[in++]; }
                 int o = c.dequeueOutputBuffer(i, 1000);
                 if (o < 0) continue;
-                if (n == 3) c.setOutputSurface(new android.view.Surface(b));
+                if (n == 3) c.setOutputSurface(secondSurface);
                 c.releaseOutputBuffer(o, true); n++; Thread.sleep(4);
             }
             for (int t = 0; t < 100 && one.get() + two.get() < 6; t++) Thread.sleep(5);
-            eq(one.get(), 3); eq(two.get(), 3); c.release(); a.release(); b.release(); EGL14.eglMakeCurrent(e, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT); h.quit();
+            eq(one.get(), 3); eq(two.get(), 3); c.release(); firstSurface.release(); secondSurface.release(); a.release(); b.release(); EGL14.eglMakeCurrent(e, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT); h.quit();
         });
         Cepat.run(this);
         Gl.run(this);

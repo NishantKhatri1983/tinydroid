@@ -84,6 +84,43 @@ pub fn grab(vm: &mut Vm) -> Option<Vec<u32>> {
     }
 }
 
+/// A queue owns its pending callbacks. Keep only a weak reference to the
+/// compositor surface so a waiting client never pins the last video buffer.
+pub struct Completion { queue: i64, surface: Weak<RefCell<Surf>>, frame: u64, callback: u32 }
+
+fn cancel_completion(vm: &mut Vm, queue: i64, frame: Option<u64>) {
+    let mut i = 0;
+    while i < vm.ext.fw.completions.len() {
+        let item = &vm.ext.fw.completions[i];
+        if item.queue == queue && frame.is_none_or(|f| f == item.frame) {
+            let old = vm.ext.fw.completions.remove(i);
+            vm.drop_global(old.callback);
+        } else { i += 1; }
+    }
+}
+
+// Run listeners on the main looper, never inside a borrow of compositor
+// state. Registrations for future frames do not keep the render timer awake.
+fn complete_frames(vm: &mut Vm) {
+    if vm.ext.fw.completions.is_empty() { return; }
+    let looper = vm.ext.fw.main_looper;
+    if looper == 0 { return; }
+    let mut sent = false;
+    let mut i = 0;
+    while i < vm.ext.fw.completions.len() {
+        let item = &vm.ext.fw.completions[i];
+        let surface = item.surface.upgrade().filter(|s| !s.borrow().dead);
+        if surface.as_ref().is_some_and(|s| s.borrow().frames < item.frame) { i += 1; continue; }
+        let item = vm.ext.fw.completions.remove(i);
+        if surface.is_none() { vm.drop_global(item.callback); continue; }
+        vm.ext.fw.loopers[looper as usize].cbs.push_back(Cb::Call(item.callback,
+            "Landroid/graphics/BLASTBufferQueue$TransactionCompleteCallback;", "onTransactionComplete(J)V",
+            vec![item.frame as u32, (item.frame >> 32) as u32]));
+        sent = true;
+    }
+    if sent { wake_looper(vm, looper); }
+}
+
 /// Ask for a compositor pass at the next frame.
 pub fn rt_schedule(vm: &mut Vm) {
     let l = vm.ext.fw.main_looper;
@@ -257,6 +294,7 @@ pub fn compose(vm: &mut Vm) -> bool {
     use super::ledger::{ticks, COPY, HAND, LOOK, PAINT};
     if !vm.ext.fw.boards.is_empty() { boards(vm); }
     if vm.ext.fw.screen.wait != 0 { if vm.host.now() < vm.ext.fw.screen.wait { rt_schedule(vm); return false; } vm.ext.fw.screen.wait = 0; }
+    complete_frames(vm);
     let from = if vm.ext.fw.pulse.cost.is_some() { vm.host.spent() } else { 0 };
     let (start, mut inked) = (crate::gl::show::now(), 0);
     let began = ticks();
@@ -656,7 +694,7 @@ fn alike(vm: &mut Vm, vis: &[Vis], r: &IRect, at: *mut u8, stride: usize, fmt: F
 fn r_covers(above: &[Vis], c: &IRect) -> bool { above.iter().any(|v| matches!(v.s.borrow().c, Content::Root(_)) && v.r.sect(c) == *c) }
 
 /// HardwareRenderer state: which tree goes to which surface.
-struct Proxy { root: Rc<RefCell<Node>>, surf: Option<SurfRc>, stopped: bool, opaque: bool, cb: u32, done: u32, frame: u64, seen: Vec<Rc<RefCell<Observer>>> }
+struct Proxy { root: Rc<RefCell<Node>>, surf: Option<SurfRc>, stopped: bool, opaque: bool, cb: u32, commit: u32, done: u32, frame: u64, seen: Vec<Rc<RefCell<Observer>>> }
 /// Somebody who wants to know how long each frame took (FrameMetrics): the WeakReference to him, what he has not fetched yet, and how much of that was thrown away
 struct Observer { weak: u32, q: VecDeque<Vec<u64>>, lost: u64 }
 fn px(h: i64) -> &'static mut Proxy { unsafe { &mut *(h as usize as *mut Proxy) } }
@@ -786,8 +824,11 @@ pub fn register(n: &mut Nats) {
         super::os::mk(vm, c, "(J)V", &[h as u32, (h >> 32) as u32])
     });
     n.n("nativeGetLastAcquiredFrameNum", |_, a| Ok(blast(a.j(0)).borrow().as_ref().map_or(0, |s| s.borrow().frames)));
-    n.n("nativeUpdate", |_, a| {
+    n.n("nativeUpdate", |vm, a| {
         let surface = sf(a.j(2));
+        if blast(a.j(0)).borrow().as_ref().is_some_and(|old| !Rc::ptr_eq(old, surface)) {
+            cancel_completion(vm, a.j(0), None);
+        }
         blast(a.j(0)).replace(Some(surface.clone()));
         let mut s = surface.borrow_mut();
         s.w = a.j(4) as i32;
@@ -797,7 +838,26 @@ pub fn register(n: &mut Nats) {
     // Transactions already update the shared surface synchronously.
     n.n("nativeMergeWithNextTransaction", |_, _| Ok(0));
     n.n("nativeSetNextTransaction", |_, _| Ok(0));
-    n.n("nativeDestroy", |_, a| { crate::free::<Queue>(a.j(0)); Ok(0) });
+    n.n("nativeSetTransactionCompleteCallback", |vm, a| {
+        let (queue, frame, listener) = (a.j(0), a.j(2) as u64, a.r(4));
+        if queue == 0 { return Ok(0); }
+        cancel_completion(vm, queue, Some(frame));
+        if listener == 0 { return Ok(0); }
+        let q = blast(queue).borrow();
+        if let Some(s) = q.as_ref() {
+            let callback = vm.global(listener);
+            vm.ext.fw.completions.push(Completion { queue, frame, callback, surface: Rc::downgrade(s) });
+            // The framework can register from a frame-drawn callback after
+            // the native renderer has already submitted this frame.
+            if s.borrow().frames >= frame { rt_schedule(vm); }
+        }
+        Ok(0)
+    });
+    n.n("nativeDestroy", |vm, a| {
+        let queue = a.j(0);
+        if queue != 0 { cancel_completion(vm, queue, None); crate::free::<Queue>(queue); }
+        Ok(0)
+    });
     n.class("Landroid/view/SurfaceControl;");
     n.n("nativeUpdateDefaultBufferSize", |_, a| {
         let mut surface = sf(a.j(0)).borrow_mut();
@@ -853,6 +913,22 @@ pub fn register(n: &mut Nats) {
     });
 
     n.class("Landroid/view/Surface;");
+    // Surface.destroy() calls release() next. Retire this producer's buffers
+    // now but leave the handle and the shared SurfaceControl alive for release.
+    n.n("nativeDestroy", |vm, a| {
+        let h = a.j(0);
+        if h == 0 { return Ok(0); }
+        let mut s = sf(h).borrow_mut();
+        if s.held.contains(&h) { s.locked = None; }
+        if s.st == 0 && s.line.is_none() && matches!(s.c, Content::Buf(_)) {
+            s.c = Content::None;
+            s.dirty = true;
+            drop(s);
+            rt_schedule(vm);
+        }
+        Ok(0)
+    });
+
     n.n("nativeCreateFromSurfaceControl", |_, a| Ok(crate::handle(sf(a.j(0)).clone())));
     n.n("nativeGetFromBlastBufferQueue", |_, a| {
         if a.j(2) == 0 { return Ok(0); }
@@ -902,27 +978,29 @@ pub fn register(n: &mut Nats) {
     // somebody else may draw while the view goes, and its window with it
     n.n("nLockCanvas", |vm, a| { if a.j(0) == 0 { return Ok(0); } let s = sf(a.j(0)).clone(); lock(vm, &s, a.r(2)) });
     n.n("nUnlockCanvasAndPost", |vm, a| { if a.j(0) == 0 { let c = vm.get_field(a.r(2), "mNativeCanvasWrapper") as i64; if c != 0 { cv(c).set(None); } return Ok(0); } let s = sf(a.j(0)).clone(); unlock(vm, &s, a.r(2)); Ok(0) });
-    n.class("Landroid/view/TextureLayer;");
     type TexRc = Rc<RefCell<Tex>>;
     fn tl(h: i64) -> &'static TexRc { super::anim::vr(h).unwrap() }
-    n.n("nPrepare", |_, a| { let mut t = tl(a.j(0)).borrow_mut(); t.w = a.i(2); t.h = a.i(3); t.ver += 1; Ok(1) });
-    n.n("nSetLayerPaint", |_, a| { let mut t = tl(a.j(0)).borrow_mut(); if a.j(2) == 0 { t.alpha = 255; t.mode = SRC_OVER; } else { let p = &pt(a.j(2)).p; t.alpha = (p.color >> 24) as u8; t.mode = p.mode; } t.ver += 1; Ok(0) });
-    n.n("nSetTransform", |_, a| { let mut t = tl(a.j(0)).borrow_mut(); t.m = if a.j(2) == 0 { Matrix::ID } else { *mx(a.j(2)) }; t.ver += 1; Ok(0) });
-    n.n("nSetSurfaceTexture", |vm, a| { let h = native_of(vm, a.r(2), "mSurfaceTexture"); tl(a.j(0)).borrow_mut().src = if h == 0 { None } else { Some(sf(h).clone()) }; Ok(0) });
-    n.n("nUpdateSurfaceTexture", |vm, a| {
-        let mut t = tl(a.j(0)).borrow_mut();
-        let Some((b, id, n, at)) = t.src.as_ref().and_then(|s| { let s = s.borrow(); match &s.c { Content::Buf(b) => Some((b.clone(), s.id, s.frames, s.stamp)), _ => None } }) else { return Ok(0) };
-        t.bmp = Some(b);
-        t.ver += 1;
-        // the app asks for the time of the picture that it sees now
-        super::gl::egl(vm).shot.insert(id, (n as u32, at as u64));
-        Ok(0)
-    });
+    for layer in ["Landroid/view/TextureLayer;", "Landroid/graphics/TextureLayer;"] {
+        n.class(layer);
+        n.n("nPrepare", |_, a| { let mut t = tl(a.j(0)).borrow_mut(); t.w = a.i(2); t.h = a.i(3); t.ver += 1; Ok(1) });
+        n.n("nSetLayerPaint", |_, a| { let mut t = tl(a.j(0)).borrow_mut(); if a.j(2) == 0 { t.alpha = 255; t.mode = SRC_OVER; } else { let p = &pt(a.j(2)).p; t.alpha = (p.color >> 24) as u8; t.mode = p.mode; } t.ver += 1; Ok(0) });
+        n.n("nSetTransform", |_, a| { let mut t = tl(a.j(0)).borrow_mut(); t.m = if a.j(2) == 0 { Matrix::ID } else { *mx(a.j(2)) }; t.ver += 1; Ok(0) });
+        n.n("nSetSurfaceTexture", |vm, a| { let h = native_of(vm, a.r(2), "mSurfaceTexture"); tl(a.j(0)).borrow_mut().src = if h == 0 { None } else { Some(sf(h).clone()) }; Ok(0) });
+        n.n("nUpdateSurfaceTexture", |vm, a| {
+            let mut t = tl(a.j(0)).borrow_mut();
+            let Some((b, id, n, at)) = t.src.as_ref().and_then(|s| { let s = s.borrow(); match &s.c { Content::Buf(b) => Some((b.clone(), s.id, s.frames, s.stamp)), _ => None } }) else { return Ok(0) };
+            t.bmp = Some(b);
+            t.ver += 1;
+            // the app asks for the time of the picture that it sees now
+            super::gl::egl(vm).shot.insert(id, (n as u32, at as u64));
+            Ok(0)
+        });
+    }
 
     n.class("Landroid/graphics/HardwareRenderer;");
     n.n("nCreateRootRenderNode", |_, _| { let mut n = Node::new("root"); n.clip = false; Ok(crate::handle(Rc::new(RefCell::new(n)))) });
     fn proxy(a: A, root: usize) -> NRes {
-        Ok(crate::handle(Proxy { root: node(a.j(root)).clone(), surf: None, stopped: false, opaque: !a.z(0), cb: 0, done: 0, frame: 0, seen: vec![] }))
+        Ok(crate::handle(Proxy { root: node(a.j(root)).clone(), surf: None, stopped: false, opaque: !a.z(0), cb: 0, commit: 0, done: 0, frame: 0, seen: vec![] }))
     }
     n.n("nCreateProxy(ZZJ)J", |_, a| proxy(a, 2));
     n.n("nCreateProxy(ZJ)J", |_, a| proxy(a, 1));
@@ -931,7 +1009,7 @@ pub fn register(n: &mut Nats) {
     n.n("isWebViewOverlaysEnabled", |_, _| Ok(0));
     n.n("nSetSurfaceControl", |_, _| Ok(0));
     n.n("nSetIsHighEndGfx", |_, _| Ok(0));
-    n.n("nDeleteProxy", |vm, a| { let p = *unsafe { Box::from_raw(px(a.j(0))) }; unref_root(&p); vm.drop_global(p.cb); vm.drop_global(p.done); rt_schedule(vm); Ok(0) });
+    n.n("nDeleteProxy", |vm, a| { let p = *unsafe { Box::from_raw(px(a.j(0))) }; unref_root(&p); vm.drop_global(p.cb); vm.drop_global(p.commit); vm.drop_global(p.done); rt_schedule(vm); Ok(0) });
     n.n("nSetSurface", |vm, a| { let p = px(a.j(0)); unref_root(p); let h = native_of(vm, a.r(2), "mNativeObject"); p.surf = if h == 0 { None } else { Some(sf(h).clone()) }; Ok(0) });
     n.n("nSetOpaque", |_, a| { px(a.j(0)).opaque = a.z(2); Ok(0) });
     n.n("nSetStopped", |vm, a| { let p = px(a.j(0)); p.stopped = a.z(2); if p.stopped { unref_root(p); rt_schedule(vm); } Ok(0) });
@@ -943,6 +1021,7 @@ pub fn register(n: &mut Nats) {
     n.n("nDestroy", |vm, a| { unref_root(px(a.j(0))); rt_schedule(vm); Ok(0) });
     n.n("nCreateTextureLayer", |_, _| Ok(super::anim::vh::<TexRc>(Rc::new(RefCell::new(Tex { alpha: 255, mode: SRC_OVER, ..Default::default() })))));
     n.n("nSetFrameCallback", |vm, a| { let g = if a.r(2) == 0 { 0 } else { vm.global(a.r(2)) }; let p = px(a.j(0)); vm.drop_global(p.cb); p.cb = g; Ok(0) });
+    n.n("nSetFrameCommitCallback", |vm, a| { let g = vm.global(a.r(2)); let p = px(a.j(0)); vm.drop_global(p.commit); p.commit = g; Ok(0) });
     n.n("nSetFrameCompleteCallback", |vm, a| { let g = if a.r(2) == 0 { 0 } else { vm.global(a.r(2)) }; let p = px(a.j(0)); vm.drop_global(p.done); p.done = g; Ok(0) });
     n.n("nAddObserver", |_, a| { if let Some(o) = super::anim::vr::<Rc<RefCell<Observer>>>(a.j(2)) { px(a.j(0)).seen.push(o.clone()); } Ok(0) });
     n.n("nRemoveObserver", |_, a| { if let Some(o) = super::anim::vr::<Rc<RefCell<Observer>>>(a.j(2)) { px(a.j(0)).seen.retain(|x| !Rc::ptr_eq(x, o)); } Ok(0) });
@@ -973,9 +1052,18 @@ pub fn register(n: &mut Nats) {
         if !p.seen.is_empty() {
             // what the thread of the window knows of this frame, when it was given to be drawn, and when that was over
             let (r, n, end) = (a.r(2), a.i(3).max(0) as u32, vm.host.now());
-            let mut v: Vec<u64> = (0..n.min(9)).map(|i| vm.heap.r64(r, 8 + i * 8)).collect();
-            v.resize(9, began);
-            v.extend([began, began, began, end, end]);
+            // Android 11 sends nine UI timestamps. The 12L array includes
+            // the vsync ID, deadline, frame interval and start of the frame.
+            // Preserve the UI prefix, then record this renderer's actual work.
+            let ui = if n >= 12 { 12 } else { 9 };
+            let mut v = Vec::with_capacity(if ui == 12 { 22 } else { 14 });
+            v.extend((0..n.min(ui)).map(|i| vm.heap.r64(r, 8 + i * 8)));
+            v.resize(ui as usize, began);
+            if ui == 12 {
+                // Sync queued/start, commands, swap, completion, dequeue and
+                // queue durations, GPU completion, swap end, display present.
+                v.extend([began, began, began, end, end, 0, 0, end, end, 0]);
+            } else { v.extend([began, began, began, end, end]); }
             for o in &p.seen {
                 let weak = { let mut o = o.borrow_mut(); if o.q.len() >= 4 { o.q.pop_front(); o.lost += 1; } o.q.push_back(v.clone()); o.weak };
                 let w = vm.globals[weak as usize];
@@ -986,10 +1074,14 @@ pub fn register(n: &mut Nats) {
                 wake_looper(vm, l as u32);
             }
         }
-        // one-shot callbacks: frame draw, then frame complete
+        // One-shot callbacks in submission order: draw, commit, complete.
         let (c, d, f) = (std::mem::take(&mut p.cb), std::mem::take(&mut p.done), p.frame);
         let l = vm.ext.fw.main_looper as usize;
         if c != 0 { vm.ext.fw.loopers[l].cbs.push_back(Cb::Call(c, "Landroid/graphics/HardwareRenderer$FrameDrawingCallback;", "onFrameDraw(J)V", vec![f as u32, (f >> 32) as u32])); }
+        let commit = std::mem::take(&mut p.commit);
+        if commit != 0 {
+            vm.ext.fw.loopers[l].cbs.push_back(Cb::Call(commit, "Landroid/graphics/HardwareRenderer$FrameCommitCallback;", "onFrameCommit(Z)V", vec![1]));
+        }
         if d != 0 {
             let class = "Landroid/graphics/HardwareRenderer$FrameCompleteCallback;";
             let receiver = vm.boot(class);
@@ -998,7 +1090,7 @@ pub fn register(n: &mut Nats) {
             } else { ("onFrameComplete(J)V", vec![f as u32, (f >> 32) as u32]) };
             vm.ext.fw.loopers[l].cbs.push_back(Cb::Call(d, class, method, args));
         }
-        if c | d != 0 { wake_looper(vm, l as u32); }
+        if c | commit | d != 0 { wake_looper(vm, l as u32); }
         Ok(0)
     });
     n.n("nCopySurfaceInto", |vm, a| {

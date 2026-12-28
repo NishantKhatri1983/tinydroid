@@ -128,6 +128,39 @@ final class Jari {
             ui(s, () -> a.startActivity(new Intent(a, Sana.class), android.app.ActivityOptions.makeSceneTransitionAnimation(a, a.v, "kotak").toBundle())); until(() -> seen.contains("there") && seen.contains("in"), "there"); eq(seen.indexOf("begins") >= 0 && seen.indexOf("begins") < seen.indexOf("there"), true); android.app.Activity b = now;
             until(() -> seen.contains("stop"), "the first one rests"); ui(s, () -> { b.setResult(7); b.finishAfterTransition(); }); until(() -> seen.contains("again 7") && a.hasWindowFocus() && b.isDestroyed(), "back"); eq(a.v.getVisibility() + " " + a.v.getAlpha(), "0 1.0"); ui(s, a::finish); until(s::hasWindowFocus, "the page again");
         });
+        if (Build.VERSION.SDK_INT == 32) s.test("BLAST frame completion and release", () -> {
+            // Exercise the actual 12L queue. Other API levels have a different hidden interface.
+            Class<?> queue = Class.forName("android.graphics.BLASTBufferQueue");
+            Class<?> cb = Class.forName(queue.getName() + "$TransactionCompleteCallback");
+            java.lang.reflect.Method set = queue.getMethod("setTransactionCompleteCallback", long.class, cb);
+            java.lang.reflect.Method destroy = queue.getMethod("destroy");
+            SurfaceControl layer = new SurfaceControl.Builder().setName("frame test").setBufferSize(32, 24).build();
+            Object q = queue.getConstructor(String.class, SurfaceControl.class, int.class, int.class, int.class)
+                    .newInstance("frame test", layer, 32, 24, PixelFormat.RGBA_8888);
+            Surface surface = (Surface) queue.getMethod("createSurface").invoke(q);
+            BlockingQueue<Long> calls = new LinkedBlockingQueue<>();
+            Object callback = java.lang.reflect.Proxy.newProxyInstance(s.getClassLoader(), new Class<?>[] { cb },
+                    (o, m, args) -> { calls.add((Long) args[0]); return null; });
+            try {
+                set.invoke(q, 1L, callback);
+                set.invoke(q, 1L, null);
+                set.invoke(q, 2L, callback);
+                set.invoke(q, 2L, callback);
+                Canvas c = surface.lockCanvas(null); c.drawColor(Color.RED); surface.unlockCanvasAndPost(c);
+                eq(calls.poll(100, TimeUnit.MILLISECONDS), null);
+                c = surface.lockCanvas(null); c.drawColor(Color.GREEN); surface.unlockCanvasAndPost(c);
+                eq(calls.poll(2, TimeUnit.SECONDS), 2L);
+                eq(queue.getMethod("getLastAcquiredFrameNum").invoke(q), 2L);
+                set.invoke(q, 2L, callback);
+                eq(calls.poll(2, TimeUnit.SECONDS), 2L);
+                set.invoke(q, 3L, callback);
+                Surface.class.getMethod("destroy").invoke(surface);
+                eq(surface.isValid(), false);
+            } finally {
+                surface.release(); destroy.invoke(q); layer.release();
+            }
+            eq(calls.poll(100, TimeUnit.MILLISECONDS), null);
+        });
         s.test("above a view", () -> {
             Bitmap b = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888);
             ui(s, () -> { FrameLayout f = new FrameLayout(s); f.setBackgroundColor(-1); f.layout(0, 0, 20, 20); ColorDrawable c = new ColorDrawable(0xffff0000); c.setBounds(5, 5, 10, 10); f.getOverlay().add(c); f.draw(new Canvas(b)); });
