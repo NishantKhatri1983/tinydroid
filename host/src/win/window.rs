@@ -672,7 +672,14 @@ fn reveal() {
                 shape(p);
             } else if t.dev.0 > t.dev.1 { GetWindowRect(t.wnd, &mut r); shape(r); }
             if t.wish { fill(true); }
-            ShowWindow(t.wnd, 10);
+            // The launcher explicitly requests an interactive app window. A
+            // background parent may supply SW_HIDE as the Windows startup
+            // default. Keep that default for standalone TinyDroid launches.
+            let interactive = matches!(std::env::var("TINYDROID_FULLSCREEN").as_deref(), Ok("0" | "1"));
+            ShowWindow(t.wnd, if interactive { 1 } else { 10 });
+            if interactive && GetWindowLongPtrW(t.wnd, -16) & 0x1000_0000 == 0 {
+                ShowWindow(t.wnd, 1);
+            }
             SetForegroundWindow(t.wnd);
             return;
         }
