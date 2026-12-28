@@ -25,11 +25,11 @@ pub struct Serve { l: TcpListener, c: Option<Client>, pub data: String, pub open
 /// A file on its way in: what is there so far, where it goes, and how many bytes are missing
 struct Gift { f: std::fs::File, part: String, dir: String, name: String, left: u64 }
 /// `busy`: so many parts of the picture are on their way to the window; `new`: it has not got any yet
-struct Client { gift: Option<Gift>, s: TcpStream, up: bool, sound: bool, inp: Vec<u8>, out: Vec<u8>, busy: u32, new: bool }
+struct Client { gift: Option<Gift>, s: TcpStream, up: bool, sound: bool, suspended: bool, inp: Vec<u8>, out: Vec<u8>, busy: u32, new: bool }
 fn sha1(d: &[u8]) -> Vec<u8> { let mut h = tinydroid_core::crypto::Hash::new(tinydroid_core::crypto::SHA1); h.update(d); h.finish() }
 fn b64(d: &[u8]) -> String { let a = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; d.chunks(3).map(|c| { let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32; (0..4).map(|i| if i <= c.len() { a[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' }).collect::<String>() }).collect() }
 impl Client {
-    fn new(s: TcpStream, up: bool) -> Client { let _ = s.set_nonblocking(true); let _ = s.set_nodelay(true); Client { gift: None, s, up, sound: false, inp: vec![], out: vec![], busy: 0, new: true } }
+    fn new(s: TcpStream, up: bool) -> Client { let _ = s.set_nonblocking(true); let _ = s.set_nodelay(true); Client { gift: None, s, up, sound: false, suspended: false, inp: vec![], out: vec![], busy: 0, new: true } }
     fn send(&mut self, op: u8, d: &[u8]) { self.piece(op, d, true) }
     /// A message can come in pieces: the first one says what it is, the others are 0.
     fn piece(&mut self, op: u8, d: &[u8], last: bool) {
@@ -112,6 +112,8 @@ impl Serve {
         crate::os::sock::wait(&l, ns);
     }
     pub fn tell(&mut self, s: &str) { if let Some(c) = &mut self.c { if c.up { c.send(1, s.as_bytes()); } } }
+    /// Only the launcher's silent live view opts into pausing between viewers.
+    pub fn idle(&self) -> bool { self.c.as_ref().is_none_or(|c| c.suspended) }
     /// Does somebody want to hear it? Browsers make no sound before the first click.
     pub fn listening(&self) -> bool { self.c.as_ref().map_or(false, |c| c.up && c.sound) }
     /// 48 kHz stereo. Pictures start with their width, sound starts with 0.
@@ -119,7 +121,7 @@ impl Serve {
         if let Some(c) = &mut self.c { if c.out.len() < 400_000 { let mut o = vec![0u8; 4]; o.extend(pcm.iter().flat_map(|v| v.to_le_bytes())); c.send(2, &o); c.flow(); } }
     }
     /// Input in, pixels out.
-    pub fn pump(&mut self, m: &mut Machine) {
+    pub fn pump(&mut self, m: &mut Machine, eco: bool) {
         while crate::os::sock::knock(raw(&self.l)) {
             let s = match self.l.accept() { Ok(x) => x.0, Err(_) => break };
             // a page load is answered at once and does not take the window away
@@ -128,7 +130,7 @@ impl Serve {
             if n.up { self.c = Some(n); }
         }
         let c = match &mut self.c { Some(c) => c, None => return };
-        if std::mem::take(&mut c.new) { c.send(1, format!("fps {}", m.vm.ext.fw.pulse.rate).as_bytes()); m.expose(IRect::new(0, 0, i32::MAX >> 1, i32::MAX >> 1)); }
+        if std::mem::take(&mut c.new) { if eco { c.send(1, b"eco"); } c.send(1, format!("fps {}", m.vm.ext.fw.pulse.rate).as_bytes()); m.expose(IRect::new(0, 0, i32::MAX >> 1, i32::MAX >> 1)); }
         let mut ok = c.flow();
         while let Some((op, d)) = c.next() {
             if op == 8 { ok = false; break; }
@@ -142,6 +144,8 @@ impl Serve {
             let w: Vec<&str> = s.splitn(2, ' ').collect();
             let v: Vec<f32> = w.get(1).map_or(vec![], |x| x.split(' ').filter_map(|n| n.parse().ok()).collect());
             match (w[0], v.len()) {
+                ("suspend", _) if eco => { c.suspended = true; c.send(1, b"suspended"); }
+                ("resume", _) if eco => { c.suspended = false; c.send(1, b"resumed"); }
                 ("file", _) => { let (n, name) = w.get(1).and_then(|x| x.split_once(' ')).unwrap_or(("", "")); c.gift = n.parse().ok().and_then(|n| Gift::new(&self.data, n, name)); }
                 ("done", _) => { let r = c.gift.take().and_then(|g| g.done()); match r { Some((n, true)) => self.open = Some(format!("/data/app/{n}")), r => { tinydroid_core::fw::sysui::toast(&mut m.vm, &r.map_or(tr!("The file can't be copied").into(), |x| tr!("Copied to Downloads: {0}", x.0)), 5000); } } }
                 ("ok", _) => c.busy = c.busy.saturating_sub(1), ("sound", _) => c.sound = true, ("turn", _) => m.turn(""), ("meter", _) => m.tell("Ltinydroid/Setelan;", "meter(Ljava/lang/String;)V", ""), ("fps", 1) => m.fps(v[0] as u32), ("t", 3) => m.touch(v[0] as i32, v[1], v[2]), ("w", 5) => m.wheel(v[0], v[1], v[2], v[3], v[4] != 0.), ("k", 3) => m.key(v[0] as i32, v[1] as i32, v[2] as i32), ("x", _) => m.text(w.get(1).unwrap_or(&"")), ("c", _) => m.compose(w.get(1).unwrap_or(&"")), _ => {} }

@@ -504,6 +504,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
         // A desktop launcher can reclaim its own temporary, single-instance viewer
         // by removing a marker outside the guest. No remote shutdown endpoint.
         let lease = std::env::var_os("TINYDROID_VIEW_LEASE").map(std::path::PathBuf::from);
+        let eco = lease.is_some() && !audible && adb.is_none() && !o.console;
         // interactive: the screen is a page on this computer
         let mut next = std::time::Instant::now();
         let mut talk = if o.console { console::Talk::new(&mut m, 0) } else { None };
@@ -516,7 +517,18 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
                 become_(&to, "", t0.elapsed().as_secs_f64(), w.borrow().keep(), &mut m, &mut adb, &mut talk);
             }
             if m.vm.exit_code.is_some() { become_("", "", t0.elapsed().as_secs_f64(), w.borrow().keep(), &mut m, &mut adb, &mut talk); }
-            w.borrow_mut().pump(&mut m);
+            w.borrow_mut().pump(&mut m, eco);
+            // While the silent viewer is away, don't step the guest or spin on
+            // Android timers or network readiness. Still accept a new viewer and
+            // honour the launcher's shutdown marker, even with no client.
+            while eco && w.borrow().idle() {
+                if lease.as_ref().is_some_and(|p| !p.is_file()) {
+                    leave(&mut m);
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                w.borrow_mut().pump(&mut m, eco);
+            }
             let to = w.borrow_mut().open.take();
             if let Some(a) = to { become_(&a, "", t0.elapsed().as_secs_f64(), w.borrow().keep(), &mut m, &mut adb, &mut talk); }
             { let mut s = sound.borrow_mut(); s.on = audible && w.borrow().listening(); if s.pcm.len() >= 960 || !s.on { if s.on { w.borrow_mut().hear(&s.pcm); } s.pcm.clear(); } }

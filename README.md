@@ -1,4 +1,5 @@
-> **Experimental Android 12L fork** ? The [API 32 build and test guide](docs/android-12l.md) describes the new image, Rust runtime changes and remaining compatibility gaps. The upstream release downloads and measurements below refer to Android 11. This fork does not include Google Play services.
+> **Experimental Android 12L fork**
+> See the [API 32 build and test guide](docs/android-12l.md) for the image, Rust runtime and compatibility gaps. The [DroidLaunch Windows launcher](droidlaunch/README.md) can also open a separate local Android 16 emulator for Google Play testing. Google services and system images are not bundled. The upstream downloads and measurements below refer to Android 11.
 
 <p align="center">
   <img src="assets/banner.svg" alt="Tinydroid: an entire Android emulator in 50 MB of RAM" width="100%">

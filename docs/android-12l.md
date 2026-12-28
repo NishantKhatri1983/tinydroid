@@ -35,7 +35,9 @@ In a local test the five unchanged MX Quiet v6 splits installed together. A file
 
 ## Live viewing and the launcher
 
-The optional [DroidLaunch Windows utility](../droidlaunch/README.md) uses a local, single-viewer session. Set `TINYDROID_AUDIO=0` for silent browser and Windows sessions. If `TINYDROID_VIEW_LEASE` points to a marker file, the server checks once per second and flushes guest storage before exiting when the file is removed. Keep this file outside guest storage. Without this environment variable the original server lifecycle applies.
+The optional [DroidLaunch Windows utility](../droidlaunch/README.md) uses a local, single-viewer session. Set `TINYDROID_AUDIO=0` for silent browser and Windows sessions. If `TINYDROID_VIEW_LEASE` points to a marker file, the server checks at least once per second and flushes guest storage before exiting when the file is removed. Keep this file outside guest storage. Without this environment variable the original server lifecycle applies.
+
+DroidLaunch suspends the silent browser guest when its tab reports that it is hidden, or when its viewer disconnects. Select **Suspend** to stop guest work with the last frame visible. Select **Resume** to continue. This suspends the entire guest, including background app work. Network streams may need to buffer again. The desktop launcher can still close a suspended session. Ordinary servers without a marker, audio-enabled sessions and sessions with ADB or the console keep running as before.
 
 The 12L service adapter includes the extended input-device constructor and connectivity callback signatures. Input channel duplication preserves the pointer from the correct instance-method slot. The rasterizer uses Android's solid ripple drawing path because patterned ripples require a programmable shader.
 
