@@ -42,6 +42,7 @@ final class Rekening {
         @Override public IBinder onBind(Intent i) {
             return new android.content.AbstractThreadedSyncAdapter(this, true) {
                 @Override public void onPerformSync(Account a, Bundle x, String auth, android.content.ContentProviderClient c, android.content.SyncResult r) {
+                    eq(Binder.getCallingUid(), android.os.Process.myUid());
                     said.add("sync " + a.name + (x.getBoolean("upload") ? " up" : "") + (x.containsKey("n") ? " " + x.getInt("n") : ""));
                     if (x.getInt("n") == 2) r.stats.numIoExceptions++;
                     if (x.getInt("n") == 3) try { Thread.sleep(20_000); } catch (InterruptedException e) { said.add("interrupted"); }
@@ -101,7 +102,9 @@ final class Rekening {
             eq(ContentResolver.getIsSyncable(a, "com.lain"), 0); eq(ContentResolver.getIsSyncable(a, u), -1); m.addAccountExplicitly(a, "x", null); for (int i = 0; ContentResolver.getIsSyncable(a, u) != 1; i++) { eq(i < 300, true); Thread.sleep(10); } quiet.run(); eq(said.size(), 0); eq(ContentResolver.getSyncAutomatically(a, u), false);
             Bundle x = new Bundle(); x.putInt("n", 1); ContentResolver.requestSync(a, u, x); quiet.run(); eq(said.size(), 0);
             java.util.concurrent.atomic.AtomicInteger seen = new java.util.concurrent.atomic.AtomicInteger(); Object l = ContentResolver.addStatusChangeListener(ContentResolver.SYNC_OBSERVER_TYPE_ACTIVE | ContentResolver.SYNC_OBSERVER_TYPE_SETTINGS, w -> seen.accumulateAndGet(w, (p, q) -> p | q));
-            ContentResolver.setSyncAutomatically(a, u, true); eq(said.poll(5, TimeUnit.SECONDS), "sync selaras"); quiet.run(); ContentResolver.requestSync(a, u, x); eq(said.poll(5, TimeUnit.SECONDS), "sync selaras 1"); quiet.run(); for (int i = 0; i < 100 && seen.get() != 5; i++) Thread.sleep(10); eq(seen.get(), 5); ContentResolver.removeStatusChangeListener(l);
+            ContentResolver.setSyncAutomatically(a, u, true); eq(said.poll(5, TimeUnit.SECONDS), "sync selaras"); quiet.run();
+            Jari.ui(s, () -> eq(Binder.getCallingUid(), android.os.Process.myUid()));
+            ContentResolver.requestSync(a, u, x); eq(said.poll(5, TimeUnit.SECONDS), "sync selaras 1"); quiet.run(); for (int i = 0; i < 100 && seen.get() != 5; i++) Thread.sleep(10); eq(seen.get(), 5); ContentResolver.removeStatusChangeListener(l);
             // no answer from the other side: once more, but later. One that somebody waits for does not care
             x.putInt("n", 2); ContentResolver.requestSync(a, u, x); eq(said.poll(5, TimeUnit.SECONDS), "sync selaras 2"); for (int i = 0; ContentResolver.isSyncActive(a, u); i++) { eq(i < 300, true); Thread.sleep(10); } eq(ContentResolver.isSyncPending(a, u), true); x = new Bundle(); x.putInt("n", 3); x.putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true); ContentResolver.requestSync(a, u, x); eq(said.poll(5, TimeUnit.SECONDS), "sync selaras 3");
             eq(ContentResolver.getCurrentSyncs().size(), 1); eq(ContentResolver.getCurrentSyncs().get(0).authority, u); ContentResolver.cancelSync(a, u); eq(said.poll(5, TimeUnit.SECONDS), "interrupted"); quiet.run(); eq(said.size(), 0);

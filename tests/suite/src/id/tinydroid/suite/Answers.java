@@ -127,6 +127,8 @@ class Answers {
         });
         s.test("who ends another activity, and the page of an app", () -> {
             Stays.me = null; s.runOnUiThread(() -> s.startActivityForResult(new Intent(s, Stays.class), 91)); Buku.until(s, () -> Stays.me != null && Stays.me.hasWindowFocus());
+            eq(Stays.me.getCallingPackage(), s.getPackageName());
+            eq(Stays.me.getCallingActivity(), s.getComponentName());
             s.runOnUiThread(() -> s.finishActivity(90)); Thread.sleep(100); eq(Stays.me.isFinishing(), false);
             s.runOnUiThread(() -> s.finishActivity(91)); Buku.until(s, () -> Stays.me.isDestroyed() && s.hasWindowFocus() && Touch.windows().size() == 1);
             s.getSystemService(LauncherApps.class).startAppDetailsActivity(s.getComponentName(), android.os.Process.myUserHandle(), null, null);

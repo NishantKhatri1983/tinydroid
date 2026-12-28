@@ -113,7 +113,13 @@ public final class Ask extends Activity {
         else if (takes(i)) own();
         else { left = open(i.getStringArrayExtra(NAMES)); next(); }
     }
-    private AlertDialog.Builder box() { return new AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert); }
+    // A caller can finish the request while its dialog is still on screen.
+    private AlertDialog question;
+    private AlertDialog.Builder box() {
+        return new AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert) {
+            @Override public AlertDialog show() { return question = super.show(); }
+        };
+    }
     private void say(String title, String text) { Browse.show(box().setTitle(title).setMessage(text).setPositiveButton(tr("OK"), null).setOnDismissListener(x -> finish())); }
     private void next() {
         if (left.isEmpty()) { String[] n = getIntent().getStringArrayExtra(NAMES); setResult(RESULT_OK, answer(n == null ? new String[0] : n)); finish(); return; }
@@ -211,7 +217,15 @@ public final class Ask extends Activity {
         waits = null;
         finish();
     }
-    @Override protected void onDestroy() { super.onDestroy(); if (waits != null) waits.onError(AccountManager.ERROR_CODE_CANCELED, "canceled"); }
+    @Override protected void onDestroy() {
+        if (question != null) {
+            if (isChangingConfigurations()) question.setOnDismissListener(null);
+            question.dismiss();
+            question = null;
+        }
+        super.onDestroy();
+        if (waits != null) waits.onError(AccountManager.ERROR_CODE_CANCELED, "canceled");
+    }
     /** KeyChain.choosePrivateKeyAlias: whoever asks waits for an answer, and nobody has installed a certificate here. */
     private void keys() {
         Browse.show(box().setTitle(tr("No certificates")).setMessage(tr("{0} asks for a certificate to sign in, but there is none on this device.", label())).setPositiveButton(tr("OK"), null).setOnDismissListener(x -> {

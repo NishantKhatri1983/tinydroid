@@ -1,3 +1,18 @@
+diff --git a/java/tinydroid/Accounts.java b/java/tinydroid/Accounts.java
+--- a/java/tinydroid/Accounts.java
++++ b/java/tinydroid/Accounts.java
+@@ -165,4 +165,11 @@
+     // ---- what an app does with its own ----
++    public boolean addAccountExplicitly(Account a, String pass, Bundle more, String pkg) {
++        return addAccountExplicitlyWithVisibility(a, pass, more, null, pkg);
++    }
++    public boolean addAccountExplicitlyWithVisibility(Account a, String pass, Bundle more, Map who, String pkg) {
++        if (!me().equals(pkg)) throw new SecurityException("Unexpected calling package");
++        return addAccountExplicitlyWithVisibility(a, pass, more, who);
++    }
+     public boolean addAccountExplicitly(Account a, String pass, Bundle more) { return addAccountExplicitlyWithVisibility(a, pass, more, null); }
+     public boolean addAccountExplicitlyWithVisibility(Account a, String pass, Bundle more, Map who) {
+         owner(a, "explicitly add");
 diff --git a/java/tinydroid/Adb.java b/java/tinydroid/Adb.java
 index 7a178b9..998f12e 100644
 --- a/java/tinydroid/Adb.java
@@ -76,11 +91,11 @@ index 5a85142..9c1bd44 100644
              t.cfg = Boot.config();
              Boot.beside(t.info.applicationInfo);
 -            x.addCallback(LaunchActivityItem.obtain(new Intent(t.intent), System.identityHashCode(t), t.info, new Configuration(Boot.config()), new Configuration(Boot.config()), Am.compat(), t.info.packageName, null, Am.PROC_TOP, t.icicle, null, t.results, null, true, null, t.token, null));
-+            x.addCallback(LaunchActivityItem.obtain(new Intent(t.intent), System.identityHashCode(t), t.info, new Configuration(Boot.config()), new Configuration(Boot.config()), Am.compat(), t.info.packageName, null, Am.PROC_TOP, t.icicle, null, t.results, null, null, true, null, t.token, null, null, null, false));
++            x.addCallback(LaunchActivityItem.obtain(new Intent(t.intent), System.identityHashCode(t), t.info, new Configuration(Boot.config()), new Configuration(Boot.config()), Am.compat(), t.info.packageName, null, Am.PROC_TOP, t.icicle, null, t.results, null, android.app.ActivityOptions.fromBundle(getActivityOptions(t.token)), true, null, t.token, null, null, null, false));
              t.results = null;
          } else {
              stay = t.cfg != Boot.config() && !adapt(t, x);
-@@ -573,6 +573,25 @@ public abstract class Atm extends IActivityTaskManager.Stub {
+@@ -573,6 +573,34 @@ public abstract class Atm extends IActivityTaskManager.Stub {
          send(x);
      }
 
@@ -100,18 +115,27 @@ index 5a85142..9c1bd44 100644
 +        public boolean finishActivityAffinity(IBinder t) { return Atm.get().finishActivityAffinity(t); }
 +        public int getTaskForActivity(IBinder t, boolean root) { return Atm.get().getTaskForActivity(t, root); }
 +        public boolean isTopOfTask(IBinder t) { return Atm.get().isTopOfTask(t); }
++        public boolean convertToTranslucent(IBinder t, Bundle options) { return Atm.get().convertToTranslucent(t, options); }
++        public boolean convertFromTranslucent(IBinder t) { return Atm.get().convertFromTranslucent(t); }
++        public void finishSubActivity(IBinder t, String who, int request) { Atm.get().finishSubActivity(t, who, request); }
++        public ComponentName getCallingActivity(IBinder t) { return Atm.get().getCallingActivity(t); }
++        public String getCallingPackage(IBinder t) { return Atm.get().getCallingPackage(t); }
++        public boolean willActivityBeVisible(IBinder t) { return Atm.get().willActivityBeVisible(t); }
++        public void onBackPressedOnTaskRoot(IBinder t, IRequestFinishCallback cb) { Atm.get().onBackPressedOnTaskRoot(t, cb); }
++        public boolean moveActivityTaskToBack(IBinder t, boolean nonRoot) { return Atm.get().moveActivityTaskToBack(t, nonRoot); }
++        public boolean navigateUpTo(IBinder t, Intent dest, int code, Intent data) { return Atm.get().navigateUpTo(t, dest, code, data); }
 +        public void setRequestedOrientation(IBinder t, int o) { Atm.get().setRequestedOrientation(t, o); }
 +        public int getRequestedOrientation(IBinder t) { return Atm.get().getRequestedOrientation(t); }
 +    }
      public synchronized void activityPaused(IBinder t) {
          Act a = of(t);
          if (a == null) return;
-@@ -600,7 +619,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
+@@ -600,7 +628,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
              b.cfg = Boot.config();
              Boot.beside(b.info.applicationInfo);
              ClientTransaction x = tx(b);
 -            x.addCallback(LaunchActivityItem.obtain(new Intent(b.intent), System.identityHashCode(b), b.info, new Configuration(Boot.config()), new Configuration(Boot.config()), Am.compat(), b.info.packageName, null, Am.PROC_TOP, b.icicle, null, b.results, null, true, null, b.token, null));
-+            x.addCallback(LaunchActivityItem.obtain(new Intent(b.intent), System.identityHashCode(b), b.info, new Configuration(Boot.config()), new Configuration(Boot.config()), Am.compat(), b.info.packageName, null, Am.PROC_TOP, b.icicle, null, b.results, null, null, true, null, b.token, null, null, null, false));
++            x.addCallback(LaunchActivityItem.obtain(new Intent(b.intent), System.identityHashCode(b), b.info, new Configuration(Boot.config()), new Configuration(Boot.config()), Am.compat(), b.info.packageName, null, Am.PROC_TOP, b.icicle, null, b.results, null, android.app.ActivityOptions.fromBundle(getActivityOptions(b.token)), true, null, b.token, null, null, null, false));
              b.results = null;
              x.setLifecycleStateRequest(PauseActivityItem.obtain());
              b.visible = true; b.back = false; b.state = PAUSED;
@@ -231,7 +255,8 @@ index 48de8f7..775c680 100644
 +            return java.util.Collections.emptyList();
 +        }
          public int checkPermission(String p, String pkg, int u) { return Pm.get().perm(p, pkg); }
-         public boolean shouldShowRequestPermissionRationale(String p, String pkg, int user) { return Pm.get().app != null && pkg.equals(Pm.get().app.packageName) && Ask.explain(p); }
+-        public boolean shouldShowRequestPermissionRationale(String p, String pkg, int user) { return Pm.get().app != null && pkg.equals(Pm.get().app.packageName) && Ask.explain(p); }
++        public boolean shouldShowRequestPermissionRationale(String pkg, String p, int user) { return Pm.get().app != null && pkg.equals(Pm.get().app.packageName) && Ask.explain(p); }
          public int checkUidPermission(String p, int uid) { return Pm.get().checkUidPermission(p, uid); }
 diff --git a/java/tinydroid/Ops.java b/java/tinydroid/Ops.java
 index 0a50fbc..9b28bb3 100644

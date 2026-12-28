@@ -123,6 +123,8 @@ final class Jari {
         });
         s.test("a picture goes to the next screen", () -> {
             s.startActivity(new Intent(s, Sini.class)); until(() -> now != null && now.hasWindowFocus(), "the first screen"); Sini a = (Sini) now;
+            eq(a.getCallingActivity(), null);
+            eq(a.getCallingPackage(), null);
             ui(s, () -> a.startActivity(new Intent(a, Sana.class), android.app.ActivityOptions.makeSceneTransitionAnimation(a, a.v, "kotak").toBundle())); until(() -> seen.contains("there") && seen.contains("in"), "there"); eq(seen.indexOf("begins") >= 0 && seen.indexOf("begins") < seen.indexOf("there"), true); android.app.Activity b = now;
             until(() -> seen.contains("stop"), "the first one rests"); ui(s, () -> { b.setResult(7); b.finishAfterTransition(); }); until(() -> seen.contains("again 7") && a.hasWindowFocus() && b.isDestroyed(), "back"); eq(a.v.getVisibility() + " " + a.v.getAlpha(), "0 1.0"); ui(s, a::finish); until(s::hasWindowFocus, "the page again");
         });

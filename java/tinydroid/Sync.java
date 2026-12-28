@@ -45,7 +45,27 @@ final class Sync {
             if (dead || b == null) { h.post(() -> end(Op.this, null)); return; }
             if (s != null || over) return;
             s = ISyncAdapter.Stub.asInterface(b);
-            try { s.startSync(back, p.auth, p.a, new Bundle(x)); } catch (RemoteException | RuntimeException e) { Log.w("tinydroid", "sync of " + p.auth + ": " + e); h.post(() -> end(Op.this, null)); }
+            try { dispatch(new Bundle(x)); } catch (RemoteException | RuntimeException e) { Log.w("tinydroid", "sync of " + p.auth + ": " + e); h.post(() -> end(Op.this, null)); }
+        }
+        // Android 12L receives these Binder calls from the system sync manager.
+        // Only the platform stub handles that transaction. Custom service binders
+        // and the app's separate sync worker keep their own identity.
+        private void dispatch(Bundle extras) throws RemoteException {
+            ISyncAdapter adapter = s;
+            Class<?> type = adapter.getClass();
+            boolean platform = type.getClassLoader() == AbstractThreadedSyncAdapter.class.getClassLoader()
+                    && type.getEnclosingClass() == AbstractThreadedSyncAdapter.class;
+            int before = Binder.getCallingUid();
+            if (platform) Sys.caller(android.os.Process.SYSTEM_UID);
+            try {
+                if (extras == null) adapter.cancelSync(back);
+                else adapter.startSync(back, p.auth, p.a, extras);
+            } finally {
+                if (platform) Sys.caller(before == android.os.Process.myUid() ? 0 : before);
+            }
+        }
+        void cancel() {
+            if (s != null) try { dispatch(null); } catch (RemoteException | RuntimeException ignored) { }
         }
     }
     private static final class Who { SyncAdapterType t; ComponentName n; }
@@ -196,7 +216,7 @@ final class Sync {
     void cancel(Account a, String auth, Bundle x) {
         ArrayList<Op> l = new ArrayList<>();
         synchronized (this) { for (Op o : ops) if ((a == null || o.p.a.equals(a)) && (auth == null || o.p.auth.equals(auth)) && (x == null || PeriodicSync.syncExtrasEquals(o.x, x))) l.add(o); }
-        for (Op o : l) { if (o.runs && o.s != null) try { o.s.cancelSync(o.back); } catch (RemoteException | RuntimeException e) { } drop(o); }
+        for (Op o : l) { if (o.runs) o.cancel(); drop(o); }
         if (!l.isEmpty()) { tell(2); wake(0); }
     }
     synchronized boolean runs(Account a, String auth) { for (Op o : ops) if (o.runs && o.p.a.equals(a) && o.p.auth.equals(auth)) return true; return false; }
@@ -237,7 +257,7 @@ final class Sync {
                 go.add(o);
             }
         }
-        for (Op o : gone) { if (o.s != null) try { o.s.cancelSync(o.back); } catch (RemoteException | RuntimeException e) { } drop(o); }
+        for (Op o : gone) { o.cancel(); drop(o); }
         for (Op o : go) {
             Am am = Am.get();
             if (am.bindIsolatedService(am.app, null, new Intent("android.content.SyncAdapter").setComponent(who(o.p.a, o.p.auth).n), null, o, Context.BIND_AUTO_CREATE, null, Pm.get().app.packageName, 0) == 0) end(o, null);
