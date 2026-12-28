@@ -89,6 +89,81 @@ fn start(h: HWND, t: Target) {
         alert(&e.to_string())
     }
 }
+thread_local! {
+    static PINS: std::cell::RefCell<[Option<PathBuf>; pins::COUNT]> = std::cell::RefCell::new(Default::default());
+}
+fn update_slot(h: HWND, i: usize, path: Option<PathBuf>) {
+    let label = path
+        .as_deref()
+        .map_or_else(|| "+ Add APK".to_owned(), pins::label);
+    PINS.with_borrow_mut(|a| a[i] = path);
+    unsafe {
+        SetWindowTextW(GetDlgItem(h, 30 + i as i32), wide(&label).as_ptr());
+    }
+}
+fn pin_action(h: HWND, id: usize) -> io::Result<()> {
+    let exe = env::current_exe()?;
+    let root = exe.parent().unwrap();
+    let paths = PINS.with_borrow(Clone::clone);
+    if id == 17 {
+        if paths.iter().all(Option::is_none) {
+            return Err(err("Select + Add APK to pin a package first."));
+        }
+        let choice = unsafe {
+            let menu = CreatePopupMenu();
+            if menu.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            for (i, path) in paths.iter().enumerate() {
+                if let Some(p) = path {
+                    let name = p
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .replace('&', "&&");
+                    AppendMenuW(
+                        menu,
+                        MF_STRING,
+                        i + 1,
+                        wide(&format!("Unpin {name}")).as_ptr(),
+                    );
+                }
+            }
+            let mut r = RECT::default();
+            GetWindowRect(GetDlgItem(h, 17), &mut r);
+            let result = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN,
+                r.right,
+                r.bottom,
+                0,
+                h,
+                null(),
+            );
+            DestroyMenu(menu);
+            result
+        };
+        if choice > 0 {
+            let i = choice as usize - 1;
+            if let Some(Some(p)) = paths.get(i) {
+                pins::checked(root, i, p)?;
+                fs::remove_file(pins::slot(root, i))?;
+                update_slot(h, i, None)
+            }
+        }
+    } else {
+        let i = id - 30;
+        if let Some(path) = &paths[i] {
+            pins::checked(root, i, path)?;
+            pins::launchable(path)?;
+            start(h, Target::File(path.clone()))
+        } else if let Some(path) = pick(h, false) {
+            pins::pin(root, i, &path)?;
+            update_slot(h, i, Some(path))
+        }
+    }
+    Ok(())
+}
 unsafe extern "system" fn events(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
@@ -110,6 +185,11 @@ unsafe extern "system" fn events(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                                 legacy: false,
                             };
                             if let Err(e) = run(Target::Mx, settings) {
+                                alert(&e.to_string())
+                            }
+                        }
+                        i @ (17 | 30..=34) => {
+                            if let Err(e) = pin_action(h, i) {
                                 alert(&e.to_string())
                             }
                         }
@@ -165,7 +245,7 @@ pub fn show(s: Settings) {
             left: 0,
             top: 0,
             right: scale(574),
-            bottom: scale(572),
+            bottom: scale(613),
         };
         AdjustWindowRect(&mut rect, style, 0);
         let h = CreateWindowExW(
@@ -247,7 +327,7 @@ pub fn show(s: Settings) {
         add(99, "On this PC", 22, 58, 520, 30);
         add(
             0,
-            "Drop a trusted APK, split archive or video here. F11 toggles full screen.",
+            "Android 12L by default. Drop a trusted APK, split archive or video here.",
             22,
             93,
             535,
@@ -259,31 +339,36 @@ pub fn show(s: Settings) {
         add(12, "Android home", 22, 179, 170, 37);
         add(3, "Android 11", 206, 185, 135, 26);
         add(4, "Allow network", 376, 185, 175, 26);
-        add(
-            0,
-            "Default is Android 12L, offline. Imported videos are copied into Movies.",
-            22,
-            229,
-            535,
-            26,
-        );
-        add(99, "Google Play on this PC", 22, 262, 520, 30);
+        add(99, "Pinned apps", 22, 228, 230, 30);
+        add(17, "Unpin...", 450, 224, 100, 30);
+        let exe = env::current_exe().ok();
+        for i in 0..pins::COUNT {
+            add(30 + i, "+ Add APK", 22 + i as i32 * 107, 264, 100, 36);
+            if let Some(root) = exe.as_deref().and_then(Path::parent) {
+                match pins::load(root, i) {
+                    Ok(Some(path)) => update_slot(h, i, Some(path)),
+                    Ok(None) => {}
+                    Err(e) => alert(&e.to_string()),
+                }
+            }
+        }
+        add(99, "Google Play on this PC", 22, 317, 520, 30);
         add(
             0,
             "Separate Android 16 device. Sign in inside Play Store. Internet required.",
             22,
-            297,
+            352,
             535,
             24,
         );
-        add(15, "Start Google Play device", 22, 330, 255, 39);
-        add(16, "Clash of Clans on PC (web)", 286, 330, 264, 39);
-        add(99, "From your Android phone", 22, 389, 520, 30);
+        add(15, "Start Google Play device", 22, 385, 255, 39);
+        add(16, "Clash of Clans on PC (web)", 286, 385, 264, 39);
+        add(99, "From your Android phone", 22, 444, 520, 30);
         add(
             0,
             "Use an authorized phone for sign-in. Alt+F toggles full screen.",
             22,
-            423,
+            478,
             535,
             23,
         );
@@ -292,7 +377,7 @@ pub fn show(s: Settings) {
                 20 + i,
                 label,
                 22 + (i as i32 % 3) * 179,
-                455 + (i as i32 / 3) * 48,
+                510 + (i as i32 / 3) * 48,
                 170,
                 39,
             );
