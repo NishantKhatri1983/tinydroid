@@ -13,7 +13,29 @@ class Teks {
     static void eq(Object a, Object b) { Suite.eq(a, b); }
     static List<Integer> cuts(BreakIterator b, String s) { List<Integer> l = new ArrayList<>(); b.setText(s); for (int i; (i = b.next()) != BreakIterator.DONE; ) l.add(i); return l; }
     static float wide(TextPaint p, String s) { return p.measureText(s); }
+    static void checkTypeface() throws IOException {
+        for (Typeface t : new Typeface[]{Typeface.DEFAULT, Typeface.SANS_SERIF, Typeface.SERIF, Typeface.MONOSPACE}) {
+            eq(t.getWeight(), 400);
+            eq(t.isItalic(), false);
+        }
+        eq(Typeface.DEFAULT_BOLD.getWeight(), 700);
+        eq(Typeface.create("sans-serif-thin", Typeface.NORMAL).getWeight(), 100);
+        // The symbol font has no Latin letters, so these widths exercise the requested fallback.
+        Font symbols = new Font.Builder(new File("/system/fonts/NotoSansSymbols-Regular-Subsetted.ttf")).build();
+        android.graphics.fonts.FontFamily family = new android.graphics.fonts.FontFamily.Builder(symbols).build();
+        android.graphics.fonts.FontStyle style = new android.graphics.fonts.FontStyle(500, android.graphics.fonts.FontStyle.FONT_SLANT_ITALIC);
+        Typeface custom = new Typeface.CustomFallbackBuilder(family).setSystemFallback("monospace").setStyle(style).build();
+        eq(custom.getWeight(), 500);
+        eq(custom.isItalic(), true);
+        Paint p = new Paint();
+        p.setTextSize(40);
+        p.setTypeface(custom);
+        float actual = p.measureText("DroidLaunch");
+        p.setTypeface(Typeface.create(Typeface.MONOSPACE, 500, true));
+        eq(actual, p.measureText("DroidLaunch"));
+    }
     static void all(Suite s) {
+        s.test("typeface array style and fallback", Teks::checkTypeface);
         s.test("words cut in the middle", () -> {
             String w = "Hyphenation of particularly extraordinary typographical constructions"; android.text.TextPaint p = new android.text.TextPaint(); p.setTextSize(20); p.setTextLocale(java.util.Locale.US);
             java.util.function.Function<Object[], String> cut = o -> {

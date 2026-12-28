@@ -81,6 +81,7 @@ pub fn register(n: &mut Nats) {
     n.n("nCreate([BIIZLandroid/graphics/ImageDecoder$Source;)Landroid/graphics/ImageDecoder;", |vm, a| { let v = vm.cut(a.r(0), a.u(1), a.u(2))?.to_vec(); decoder(vm, v, a.r(4), 0) });
     n.n("nCreate(Ljava/nio/ByteBuffer;IIZLandroid/graphics/ImageDecoder$Source;)Landroid/graphics/ImageDecoder;", |vm, a| { let p = super::buf_at(vm, a.r(0)); let v = unsafe { std::slice::from_raw_parts(p, (a.i(2) - a.i(1)).max(0) as usize) }.to_vec(); decoder(vm, v, a.r(4), 0) });
     n.n("nCreate(Ljava/io/FileDescriptor;ZLandroid/graphics/ImageDecoder$Source;)Landroid/graphics/ImageDecoder;", |vm, a| { let v = super::pict::file(vm, a.r(0))?; decoder(vm, v, a.r(2), 0) });
+    n.n("nCreate(Ljava/io/FileDescriptor;JZLandroid/graphics/ImageDecoder$Source;)Landroid/graphics/ImageDecoder;", |vm, a| { let v = super::pict::file_region(vm, a.r(0), a.j(1))?; decoder(vm, v, a.r(4), 0) });
     n.n("nCreate(Ljava/io/InputStream;[BZLandroid/graphics/ImageDecoder$Source;)Landroid/graphics/ImageDecoder;", |vm, a| super::pict::slurp(vm, a.r(0), a.r(1), &[a.r(3)], 1, |vm, d, st, e| decoder(vm, d, st[0], e)));
     n.n("nClose", |vm, a| { let g = dc(a.j(0)).thrown; if g != 0 { vm.drop_global(g); } crate::free::<Dec>(a.j(0)); Ok(0) });
     n.n("nGetMimeType", |vm, a| { let m = dc(a.j(0)).i.mime; Ok(vm.str_new(m) as u64) });

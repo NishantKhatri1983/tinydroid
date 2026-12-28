@@ -55,18 +55,29 @@ pub fn pour(vm: &mut Vm, out: Ref, d: Vec<u8>) -> NRes {
 /// What an asset holds
 fn asset(h: i64) -> Vec<u8> { let s = unsafe { &mut *(h as usize as *mut super::assets::Asset) }; s.pos = 0; let mut v = vec![0; s.size as usize]; s.read(&mut v); v }
 /// What a file holds from where it stands
-pub fn file(vm: &mut Vm, fd: Ref) -> Result<Vec<u8>, Trap> {
+pub fn file(vm: &mut Vm, fd: Ref) -> Result<Vec<u8>, Trap> { file_region(vm, fd, -1) }
+/// Android seeks to the asset offset before passing its length. A negative
+/// declared length means that the remaining bytes belong to this image.
+pub fn file_region(vm: &mut Vm, fd: Ref, length: i64) -> Result<Vec<u8>, Trap> {
     let own = crate::natives::io::fd_int(vm, fd);
     let copy = super::proxy::whole(vm, own)?;
     let fd = copy.unwrap_or(own);
     let n = vm.ext.files.fstat(fd).map_or(0, |s| s.size);
     let p = vm.ext.files.seek(own, 0, 1).unwrap_or(0);
+    let remaining = n.saturating_sub(p);
+    let count = remaining.min(u64::try_from(length).unwrap_or(u64::MAX)) as usize;
     let mut v = vec![];
-    for k in [64, usize::MAX] {
-        let at = v.len();
-        v.resize(k.min((n - p.min(n)) as usize), 0);
-        let _ = vm.ext.files.read(fd, &mut v[at..], Some(p + at as u64), &mut |_| {});
-        if !crate::gfx::image::maybe(&v) { break; }
+    for end in [count.min(64), count] {
+        if end == v.len() { break; }
+        let mut at = v.len();
+        v.resize(end, 0);
+        while at < end {
+            match vm.ext.files.read(fd, &mut v[at..], Some(p + at as u64), &mut |_| {}) {
+                Ok(Some(read)) if read > 0 => at += read,
+                _ => { v.truncate(at); break; }
+            }
+        }
+        if at < end || !crate::gfx::image::maybe(&v) { break; }
     }
     if let Some(c) = copy { let _ = vm.ext.files.close(c); }
     Ok(v)
@@ -240,10 +251,19 @@ pub fn register(n: &mut Nats) {
     }
     n.class("Landroid/graphics/BitmapRegionDecoder;");
     const PART: &str = "Landroid/graphics/BitmapRegionDecoder;";
-    n.n("nativeNewInstance([BIIZ)Landroid/graphics/BitmapRegionDecoder;", |vm, a| { let v = vm.cut(a.r(0), a.u(1), a.u(2))?.to_vec(); whole(vm, v, PART) });
-    n.n("nativeNewInstance(Ljava/io/FileDescriptor;Z)Landroid/graphics/BitmapRegionDecoder;", |vm, a| { let v = file(vm, a.r(0))?; whole(vm, v, PART) });
-    n.n("nativeNewInstance(Ljava/io/InputStream;[BZ)Landroid/graphics/BitmapRegionDecoder;", |vm, a| slurp(vm, a.r(0), a.r(1), &[], 0, |vm, d, _, _| whole(vm, d, PART)));
-    n.n("nativeNewInstance(JZ)Landroid/graphics/BitmapRegionDecoder;", |vm, a| { let v = asset(a.j(0)); whole(vm, v, PART) });
+    // Android 12L removes the trailing shareable flag from all four constructors.
+    for method in ["nativeNewInstance([BIIZ)Landroid/graphics/BitmapRegionDecoder;", "nativeNewInstance([BII)Landroid/graphics/BitmapRegionDecoder;"] {
+        n.n(method, |vm, a| { let v = vm.cut(a.r(0), a.u(1), a.u(2))?.to_vec(); whole(vm, v, PART) });
+    }
+    for method in ["nativeNewInstance(Ljava/io/FileDescriptor;Z)Landroid/graphics/BitmapRegionDecoder;", "nativeNewInstance(Ljava/io/FileDescriptor;)Landroid/graphics/BitmapRegionDecoder;"] {
+        n.n(method, |vm, a| { let v = file(vm, a.r(0))?; whole(vm, v, PART) });
+    }
+    for method in ["nativeNewInstance(Ljava/io/InputStream;[BZ)Landroid/graphics/BitmapRegionDecoder;", "nativeNewInstance(Ljava/io/InputStream;[B)Landroid/graphics/BitmapRegionDecoder;"] {
+        n.n(method, |vm, a| slurp(vm, a.r(0), a.r(1), &[], 0, |vm, d, _, _| whole(vm, d, PART)));
+    }
+    for method in ["nativeNewInstance(JZ)Landroid/graphics/BitmapRegionDecoder;", "nativeNewInstance(J)Landroid/graphics/BitmapRegionDecoder;"] {
+        n.n(method, |vm, a| { let v = asset(a.j(0)); whole(vm, v, PART) });
+    }
     n.n("nativeDecodeRegion", |vm, a| part(vm, a, true));
     n.n("nativeGetWidth", |_, a| Ok(wh(a.j(0)).w as u64));
     n.n("nativeGetHeight", |_, a| Ok(wh(a.j(0)).h as u64));

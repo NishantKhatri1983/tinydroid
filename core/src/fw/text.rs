@@ -310,13 +310,17 @@ pub fn register(n: &mut Nats) {
         }
         Ok(0)
     });
-    n.n("nativeCreateFromArray", |vm, a| {
+    fn typeface_array(vm: &mut Vm, a: A, fallback: i64, mut w: i32, mut it: i32) -> NRes {
         let mut fams: Vec<Rc<Family>> = (0..vm.heap.len(a.r(0))).map(|i| unsafe { &*(vm.heap.r64(a.r(0), 8 + i * 8) as usize as *const Rc<Family>) }.clone()).collect();
         fams.retain(|f| !f.fonts.is_empty());
-        let (mut w, mut it) = (a.i(1), a.i(2));
+        // 12L supplies the system fallback as a separate Typeface. Keep the
+        // custom families first and share the fallback's existing font data.
+        if fallback != 0 { fams.extend_from_slice(&face(fallback).fams); }
         if let Some(f) = fams.first().map(|f| f.pick(400, false).0) { if w < 0 { w = f.weight as i32; } if it < 0 { it = f.italic as i32; } }
         Ok(crate::handle(Rc::new(Face { fams, weight: w.max(1) as u16, italic: it > 0 })))
-    });
+    }
+    n.n("nativeCreateFromArray([JII)J", |vm, a| typeface_array(vm, a, 0, a.i(1), a.i(2)));
+    n.n("nativeCreateFromArray([JJII)J", |vm, a| typeface_array(vm, a, a.j(1), a.i(3), a.i(4)));
     fn sty(vm: &mut Vm, h: i64, f: impl Fn(&Face) -> (u16, bool)) -> u64 { let b = if h == 0 { let p = Paint::default(); face_of(vm, &p) } else { face(h) }; let (w, i) = f(&b); crate::handle(Rc::new(Face { fams: b.fams.clone(), weight: w, italic: i })) }
     n.n("nativeCreateFromTypeface", |vm, a| { let s = a.i(2); Ok(sty(vm, a.j(0), |b| (if s & 1 != 0 { if b.weight < 600 { 700 } else { 900 } } else if b.weight >= 600 { 400 } else { b.weight }, s & 2 != 0))) });
     n.n("nativeCreateFromTypefaceWithExactStyle", |vm, a| Ok(sty(vm, a.j(0), |_| (a.i(2) as u16, a.z(3)))));

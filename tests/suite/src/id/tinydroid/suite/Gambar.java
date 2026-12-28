@@ -35,6 +35,33 @@ final class Gambar {
         return l;
     }
     static void all(Suite s) {
+        s.test("image decoder file bounds", () -> {
+            Bitmap original = soft(37, 19);
+            byte[] bytes = pack(original, Bitmap.CompressFormat.PNG, 100);
+            Bitmap next = soft(52, 24);
+            byte[] extra = pack(next, Bitmap.CompressFormat.PNG, 100);
+            File f = new File(s.getCacheDir(), "two-images.bin");
+            try {
+                try (OutputStream out = new FileOutputStream(f)) { out.write(bytes); out.write(extra); }
+                ImageDecoder.OnHeaderDecodedListener software = (decoder, info, src) -> decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                Bitmap first = ImageDecoder.decodeBitmap(ImageDecoder.createSource(f), software);
+                eq(first.getPixel(31, 12), original.getPixel(31, 12));
+                try (FileInputStream in = new FileInputStream(f)) {
+                    BitmapRegionDecoder region = BitmapRegionDecoder.newInstance(in.getFD(), false);
+                    try { eq(region.decodeRegion(new Rect(30, 10, 35, 15), null).getPixel(1, 2), original.getPixel(31, 12)); }
+                    finally { region.recycle(); }
+                }
+                if (Build.VERSION.SDK_INT >= 31) {
+                    ImageDecoder.Source second = ImageDecoder.createSource(() -> new android.content.res.AssetFileDescriptor(
+                        ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY), bytes.length, extra.length));
+                    eq(ImageDecoder.decodeBitmap(second, software).getPixel(31, 12), next.getPixel(31, 12));
+                    ImageDecoder.Source shortFile = ImageDecoder.createSource(() -> new android.content.res.AssetFileDescriptor(
+                        ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY), 0, 8));
+                    try { ImageDecoder.decodeBitmap(shortFile, software); throw new AssertionError("Read beyond asset"); }
+                    catch (ImageDecoder.DecodeException expected) { }
+                }
+            } finally { f.delete(); }
+        });
         s.test("a renderer of its own", () -> {
             if (android.os.Build.VERSION.SDK_INT < 29) return;
             android.media.ImageReader r = android.media.ImageReader.newInstance(16, 16, android.graphics.PixelFormat.RGBA_8888, 2, android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE | android.hardware.HardwareBuffer.USAGE_CPU_READ_OFTEN);
@@ -168,7 +195,19 @@ final class Gambar {
             }
         });
         s.test("the thinnest lines", () -> {
-            Bitmap b = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888); Canvas c = new Canvas(b); Paint p = new Paint(); p.setColor(R); c.drawLine(0, 0, 8, 0, p); c.drawPoint(3, 5, p); eq(b.getPixel(0, 0) == R && b.getPixel(7, 0) == R && b.getPixel(0, 1) == 0 && b.getPixel(3, 5) == R && b.getPixel(2, 5) == 0, true);
+            Bitmap b = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888); Canvas c = new Canvas(b); Paint p = new Paint();
+            // Android 12 enables anti-aliasing by default. Verify both the
+            // framework default and a sharp one-pixel stroke independently.
+            eq(p.isAntiAlias(), Build.VERSION.SDK_INT >= 31);
+            p.setColor(R);
+            if (p.isAntiAlias()) {
+                c.drawLine(0, 0, 8, 0, p);
+                int alpha = Color.alpha(b.getPixel(3, 0));
+                eq(alpha > 0 && alpha < 255, true);
+                b.eraseColor(0);
+            }
+            p.setAntiAlias(false);
+            c.drawLine(0, 0, 8, 0, p); c.drawPoint(3, 5, p); eq(b.getPixel(0, 0) == R && b.getPixel(7, 0) == R && b.getPixel(0, 1) == 0 && b.getPixel(3, 5) == R && b.getPixel(2, 5) == 0, true);
             p.setStrokeWidth(4); p.setStrokeWidth(-1); p.setTextSize(9); p.setTextSize(-2); eq(p.getStrokeWidth() + " " + p.getTextSize(), "4.0 9.0");
             Region r = new Region(1, 2, 5, 6); r.op(3, 3, 9, 9, Region.Op.UNION); Parcel q = Parcel.obtain(); r.writeToParcel(q, 0); q.setDataPosition(0); eq(Region.CREATOR.createFromParcel(q), r); q.recycle();
             r = new Region(1, 2, 5, 6); eq(r.quickContains(new Rect(1, 2, 5, 6)) + " " + r.quickContains(new Rect(2, 3, 4, 7)) + " " + r.quickContains(2, 3, 4, 5) + " " + r.quickReject(new Rect(5, 2, 9, 6)) + " " + r.quickReject(new Rect(4, 5, 9, 9)), "true false true true false");

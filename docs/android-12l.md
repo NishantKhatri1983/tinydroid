@@ -27,6 +27,19 @@ cargo test --profile quick --locked -p tinydroid --test framework -- --ignored
 
 Use the Windows GNU target with the flags in the repository's Cargo configuration. To test Android 11, set `TINYDROID_SYS` to the original image and repeat the test. The test checks both the activity log and actual pixels below the status bar. It runs one instance at a time.
 
+## Text and image regression checks
+
+The builder extracts ICU 68 transliteration rules from the same SDK image as the main data and locale tables. Regenerate older 12L images so that ICU4J can find its matching resources. The Android 11 image keeps its own ICU 66 files.
+
+Build the suite APK under `tests/suite` with its ARM64 test libraries and use a separate data directory for each framework. Run the following with the corresponding image and test APK paths.
+
+```powershell
+$env:TINYDROID_AUDIO = '0'
+.\target\release\tinydroid.exe suite.apk --sys ../image-12l --data ../suite-12l --offline --no-adb --prop debug.tes=typeface,bounds,pictures,bitmap,gradient,fonts,letters,lines,shapes --script "suite 20000; mem"
+```
+
+Check the individual suite results. The tests cover font weights, system fallback for custom fonts, image regions and stroke antialiasing. On API 32 the image test also opens a second image at an offset and rejects a truncated asset. The letters filter includes transliteration and complex text layout. Some complex scripts still have layout differences.
+
 ## Windows playback
 
 Set `TINYDROID_FULLSCREEN=1` to start in full screen or `0` for a window. F11 and Alt+Enter toggle the current window. Set `TINYDROID_AUDIO=0` to disable output to the Windows audio device for this launch. Unset variables preserve upstream defaults. For silent audio verification run headless with `--script "wav capture.wav; wait 4000; wav"`. This writes the stereo mix at 48 kHz to disk without opening a playback device.
@@ -51,7 +64,7 @@ For a manual regression check, use a fresh device profile with the unchanged fiv
 
 ## Limits
 
-- The ARM64 userspace, ICU transliteration supplement and some service implementations are inherited from Android 11. API 32 Keystore2, the game service, complete platform permission metadata, and asynchronous graphics transaction callbacks are incomplete. Keep private accounts and sensitive data out of this build.
+- The ARM64 userspace and some service implementations are inherited from Android 11. API 32 Keystore2, the game service, complete platform permission metadata, and asynchronous graphics transaction callbacks are incomplete. Keep private accounts and sensitive data out of this build.
 - Google Mobile Services are separate from AOSP. Google Play sign-in for existing games requires a supported environment and the game's registered client. A browser login cannot supply a Play Games session for a different application. See [Google's service prerequisites](https://developers.google.com/android/guides/setup) and [GMS licensing](https://www.android.com/gms/).
 - An installed package and a drawn activity do not establish playback or login. Test the relevant feature inside each app.
 - This repository contains source changes only. Keep generated images, APKs, caches, logs and their license notices local. Review [distribution requirements](building.md#licences) before distributing binaries.

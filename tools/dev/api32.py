@@ -91,6 +91,21 @@ def conscrypt(package, tmp, notices):
                 (notices / 'com.android.conscrypt.html.gz').write_bytes(z.read('assets/NOTICE.html.gz'))
 
 
+def install_icu(src, icu):
+    # Use one ICU version for both the Rust runtime and the Java framework.
+    for old in ['icudt66l.dat', 'world66l.dat', 'translit66l.dat']:
+        (icu / old).unlink(missing_ok=True)
+    mkimage.prune_icu(src, icu / src.name, ['en', 'in'])
+    head, items = mkimage.icu_items(src)
+    other = [item for item in items if mkimage.icu_first(item[0].split('/', 1)[1], ['en', 'in']) is False]
+    mkimage.icu_write(icu / 'world68l.dat', head, other)
+    # The API 30 base's ICU 66 resources cannot serve ICU4J 68.
+    rules = [item for item in items if item[0].startswith('icudt68l/translit/')]
+    if not any(name == 'icudt68l/translit/root.res' for name, _ in rules):
+        raise ValueError('missing ICU 68 transliteration data')
+    mkimage.icu_write(icu / 'translit68l.dat', head, rules)
+
+
 def build(args, tmp):
     with args.package.open('rb') as f:
         digest = hashlib.file_digest(f, 'sha1').hexdigest()
@@ -112,14 +127,7 @@ def build(args, tmp):
         extract(ExtFS(f), tmp, notices, arch == "arm64-v8a")
     fw = image / 'system/framework'
     icu = image / 'apex/com.android.i18n/etc/icu'
-    # Use one ICU version for both the Rust runtime and the Java framework.
-    for old in ['icudt66l.dat', 'world66l.dat']:
-        (icu / old).unlink(missing_ok=True)
-    src = tmp / 'icudt68l.dat'
-    mkimage.prune_icu(src, icu / src.name, ['en', 'in'])
-    head, items = mkimage.icu_items(src)
-    other = [item for item in items if mkimage.icu_first(item[0].split('/', 1)[1], ['en', 'in']) is False]
-    mkimage.icu_write(icu / 'world68l.dat', head, other)
+    install_icu(tmp / 'icudt68l.dat', icu)
     for pattern in ['classes*.dex', '*.idx', 'words.arsc']:
         for old in fw.glob(pattern):
             old.unlink()
