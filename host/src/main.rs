@@ -567,6 +567,13 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
             "idle" => run_for(&mut m, f(1).max(1000.) as u64, true),
             // until a window with this in its name has been drawn, or so many ms
             "until" => { let e = m.vm.host.now() + f(2).max(1000.) as u64 * 1_000_000; while m.vm.host.now() < e && !drawn.borrow().contains(w[1]) { run_for(&mut m, 50, false); } drawn.borrow_mut().clear(); }
+            // A capture session is announced by Wm. The guest rejects stale IDs.
+            "relative" | "ungrab" => {
+                let arg = |k: usize| w.get(k).and_then(|s| s.parse::<i32>().ok()).ok_or_else(|| format!("{}: expected integer argument {k}", w[0]));
+                let id = arg(1)?;
+                let motion = if w[0] == "relative" { Some((arg(2)?, arg(3)?)) } else { None };
+                hand!().relative_mouse(id, motion);
+            }
             "tap" => { hand!().touch(0, f(1), f(2)); run_for(&mut m, 60, false); hand!().touch(1, f(1), f(2)); run_for(&mut m, 300, false); }
             "press" => { hand!().touch(0, f(1), f(2)); run_for(&mut m, f(3) as u64, false); }
             // how long until the picture of a finger that comes at any moment is there, whatever the device does just then: "jari <many> <x y> <x y> <from> <to>": a tap on the
@@ -966,6 +973,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                 Event::Other(s) if s == "pick" => w::pick(None),
                 Event::Other(s) if s.starts_with("fps ") => w::fps(s[4..].parse().unwrap_or(0)),
                 Event::Other(s) if s.starts_with("penuh ") => w::full(initial_full.take().unwrap_or_else(|| s.ends_with('1'))),
+                Event::Other(s) if s.starts_with("capture ") => w::capture(s[8..].parse().unwrap_or(0)),
                 Event::Other(s) if s.starts_with("typing ") => w::typing(s.ends_with('1')),
                 Event::Other(s) if s.starts_with("caret ") => { let v: Vec<i32> = s.split(' ').filter_map(|n| n.parse().ok()).collect(); if let [l, t, r, b] = v[..] { w::caret(l, t, r, b); } }
                 Event::Other(s) if s.starts_with("chosen ") => w::chosen(match &s[7..] { "on" => 1, "off" => 2, _ => 0 }),

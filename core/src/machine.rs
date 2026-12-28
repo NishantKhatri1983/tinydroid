@@ -440,6 +440,17 @@ impl Machine {
         self.went = if action == 2 { ms } else { 0 };
         crate::fw::input::inject(&mut self.vm, InputEv { action, x, y, down: self.down, time: now as i64, key: 0, meta: 0 });
     }
+    /// Mouse motion for the current Android capture session. Negative actions
+    /// keep these events separate from absolute finger coordinates in Wm.input.
+    pub fn relative_mouse(&mut self, session: i32, motion: Option<(i32, i32)>) {
+        let now = self.vm.host.now();
+        self.vm.ext.fw.pulse.hand = now;
+        let (x, y) = motion.unwrap_or_default();
+        crate::fw::input::inject(&mut self.vm, InputEv {
+            action: if motion.is_some() { -1 } else { -2 }, x: x as f32, y: y as f32,
+            down: (now / 1_000_000) as i64, time: now as i64, key: 0, meta: session,
+        });
+    }
     /// The wheel of a mouse was turned over this point, or two fingers moved on a touchpad: go on by so much. `notch`: it comes in big steps.
     pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, notch: bool) {
         let now = self.vm.host.now();

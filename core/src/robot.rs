@@ -23,6 +23,7 @@ pub struct Robot<'a>(&'a mut Machine);
 impl Machine { pub fn robot(&mut self) -> Result<Robot<'_>, String> { match refused(&self.vm) { None => Ok(Robot(self)), Some(e) => Err(e) } } }
 impl Robot<'_> {
     pub fn touch(&mut self, action: i32, x: f32, y: f32) { self.0.touch(action, x, y) }
+    pub fn relative_mouse(&mut self, session: i32, motion: Option<(i32, i32)>) { self.0.relative_mouse(session, motion) }
     pub fn key(&mut self, action: i32, code: i32) { self.0.key(action, code, 0) }
     pub fn text(&mut self, s: &str) { self.0.text(s) }
     pub fn compose(&mut self, s: &str) { self.0.compose(s) }

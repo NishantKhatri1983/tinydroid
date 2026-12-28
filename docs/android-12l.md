@@ -42,6 +42,14 @@ Check the individual suite results. The tests cover font weights, system fallbac
 
 The Rust text engine reads ICU format 5 (Android 11) and format 6 (12L) directly from the mapped image. It uses the newer character trie, dictionary threshold and compact state rows on 12L. To check locale changes and ordered broadcasts, repeat the suite command with `--prop "debug.tes=one after the other,device in another place,settings of the device,tones"` in place of the first test filter. The 12L service adapter handles receiver registration and the revised broadcast method including package and permission exclusions. The additional filters cover settings queries with caller attribution, raw app operation modes and whether the guest mixer reports an active music stream. Keep `TINYDROID_AUDIO=0` set during this test. Rebuild the image to pick up the adapter changes.
 
+## Relative mouse movement on Windows
+
+Rebuild both the runtime and API 32 image. Apps can request pointer capture from a focused Android window. Windows raw mouse movement is enabled only for a capture session with Windows focus. Escape, loss of focus or an app release ends that session. Late movement for an old session is ignored. This path does not confine the Windows cursor. Buttons and absolute pointing devices retain the existing touch behavior.
+
+To test, build the suite APK and run the preceding command with `--prop debug.tes=pointer`. The first check requests capture, sends relative movement, verifies the distances and releases the pointer. The second opens a dialog, verifies automatic release and requests capture again. Repeat on Android 11 for compatibility. To include touch and drag tests, use `--prop "debug.tes=pointer,fingers and keys,dragged"`. The 12L adapter forwards the revised instrumentation method through the same robot permission check as Android 11. It does not provide an extra wait for animations. Run `cargo test --profile quick --locked --no-default-features -p tinydroid --bin tinydroid captured_mouse_motion` on Windows to check the raw input queue.
+
+For a debuggable test app that requests capture, the headless log reports `Other("capture 1")` for the first session. Use `relative 1 3 -4` in a script to send a delta, then `wait 100; ungrab 1` to simulate release. Use the newly reported session ID after recapture. A script checks guest delivery. Physical mouse testing also needs a foreground window.
+
 ## Windows playback
 
 Set `TINYDROID_FULLSCREEN=1` to start in full screen or `0` for a window. F11 and Alt+Enter toggle the current window. Set `TINYDROID_AUDIO=0` to disable output to the Windows audio device for this launch. Unset variables preserve upstream defaults. For silent audio verification run headless with `--script "wav capture.wav; wait 4000; wav"`. This writes the stereo mix at 48 kHz to disk without opening a playback device.

@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 /// What the window wants from the program
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ask { Install(String), Say(String), /* an address from the browser */ Link(String), Net, Fps(u32), /* hold it another way */ Turn, /* count pictures */ Meter, /* fill the monitor */ Full(bool), Game(&'static str), Close }
-enum In { Touch(i32, f32, f32), /* where the mouse is, how far to go, whether that is a notch of a wheel */ Wheel(f32, f32, f32, f32, bool), /* down or up, code, shift and the like */ Key(bool, i32, i32), Text(String), /* what an input method is working on */ Half(String) }
+enum In { Relative(i32, Option<(i32, i32)>), Touch(i32, f32, f32), /* where the mouse is, how far to go, whether that is a notch of a wheel */ Wheel(f32, f32, f32, f32, bool), /* down or up, code, shift and the like */ Key(bool, i32, i32), Text(String), /* what an input method is working on */ Half(String) }
 struct State {
     wnd: H, tick: H, dev: (i32, i32), dots: i32, bar: i32, client: (i32, i32), at: Rect,
-    input: Vec<In>, asks: Vec<Ask>, down: bool, hover: i32, press: i32, high: u16,
+    capture: i32, input: Vec<In>, asks: Vec<Ask>, down: bool, hover: i32, press: i32, high: u16,
     /// the sheet with the picture (carry.rs), if there is one: whether every part of it is right, when it was needed last
     whole: bool, need: Option<Instant>, /* when the last picture came */ came: Option<Instant>, /* when the graphics card has last drawn into the window without us */ alone: Option<Instant>, /* what has come of the picture that is on its way */ parts: carry::Parts, /* a part of the window that has to be drawn again */ again: Rect, 
     /// the moment of the fine clock before which the next picture is not to be seen
@@ -32,7 +32,7 @@ struct State {
     game: bool, how: u8, /* when the mouse has moved last and where, and whether one sees it */ mouse: (i32, i32), moved: Option<Instant>, gone: bool,
 }
 static mut S: State = State {
-    wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 44, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
+    wnd: 0, tick: 0, dev: (0, 0), dots: 320, bar: 44, client: (0, 0), at: Rect { l: 0, t: 0, r: 0, b: 0 }, capture: 0, input: Vec::new(), asks: Vec::new(), down: false, hover: -1, press: -1, high: 0,
     whole: false, need: None, came: None, alone: None, parts: carry::Parts::NONE, again: Rect { l: 0, t: 0, r: 0, b: 0 }, when: 0, about: true,
     net: true, fps: 0, shown: false, old: 0, font: 0, leaving: false, modal: false, busy: false, turn: None, helper: 0, first: None, drawn: false, next: 0, place: Rect { l: 0, t: 0, r: 0, b: 0 },
     big: false, wish: false, up: false, back: Rect { l: 0, t: 0, r: 0, b: 0 }, later: None, zoom: 1., wide: false, askew: false, held: Vec::new(), half: false, caret: [0; 4], typing: false, mute: false, game: false, how: 0, mouse: (0, 0), moved: None, gone: false,
@@ -421,6 +421,73 @@ fn paste() {
         CloseClipboard();
     }
 }
+// Foreground raw mouse packets keep their deltas even at a monitor edge.
+// Do not clip or warp the Windows cursor, or request background input.
+#[repr(C)]
+struct RawDevice { page: u16, usage: u16, flags: u32, target: H }
+#[repr(C)]
+#[derive(Default)]
+struct RawHeader { kind: u32, size: u32, device: H, param: usize }
+#[repr(C)]
+#[derive(Default)]
+struct RawMouse { header: RawHeader, flags: u16, buttons: u32, raw: u32, dx: i32, dy: i32, extra: u32 }
+#[link(name = "user32")]
+extern "system" {
+    fn RegisterRawInputDevices(d: *const RawDevice, n: u32, size: u32) -> i32;
+    fn GetRawInputData(h: H, cmd: u32, data: *mut RawMouse, size: *mut u32, header: u32) -> u32;
+    fn GetFocus() -> H;
+}
+fn raw_mouse(on: bool) -> bool {
+    // With no explicit target the keyboard focus determines the recipient.
+    let d = RawDevice { page: 1, usage: 2, flags: if on { 0 } else { 1 }, target: 0 };
+    unsafe { RegisterRawInputDevices(&d, 1, std::mem::size_of::<RawDevice>() as u32) != 0 }
+}
+pub fn capture(session: i32) {
+    let t = s();
+    if session == t.capture { return; }
+    if t.capture != 0 { raw_mouse(false); t.capture = 0; }
+    if session > 0 {
+        if t.wnd != 0 && unsafe { GetFocus() } == t.wnd && raw_mouse(true) {
+            t.capture = session;
+        } else { t.input.push(In::Relative(session, None)); }
+    }
+}
+fn free_mouse() {
+    let id = s().capture;
+    if id != 0 {
+        capture(0);
+        s().input.push(In::Relative(id, None));
+    }
+}
+fn queue_motion(q: &mut Vec<In>, id: i32, raw: &RawMouse) {
+    // Absolute devices (for example tablets) keep their normal touch path.
+    if id == 0 || raw.header.kind != 0 || raw.flags & 1 != 0 || (raw.dx == 0 && raw.dy == 0) { return; }
+    if let Some(In::Relative(old, Some((x, y)))) = q.last_mut() {
+        if *old == id {
+            *x = x.saturating_add(raw.dx);
+            *y = y.saturating_add(raw.dy);
+            return;
+        }
+    }
+    q.push(In::Relative(id, Some((raw.dx, raw.dy))));
+}
+#[test]
+fn captured_mouse_motion() {
+    let mut q = Vec::new();
+    let mut raw = RawMouse { dx: 3, dy: -4, ..Default::default() };
+    queue_motion(&mut q, 0, &raw);
+    raw.flags = 1;
+    queue_motion(&mut q, 1, &raw);
+    assert!(q.is_empty());
+    raw.flags = 0;
+    queue_motion(&mut q, 1, &raw);
+    queue_motion(&mut q, 1, &raw);
+    q.push(In::Relative(1, None));
+    queue_motion(&mut q, 2, &raw);
+    queue_motion(&mut q, 3, &raw);
+    assert!(matches!(&q[..], [In::Relative(1, Some((6, -8))), In::Relative(1, None),
+        In::Relative(2, Some((3, -4))), In::Relative(3, Some((3, -4)))]));
+}
 unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
     let t = s();
     let at = (b as i16 as i32, (b >> 16) as i16 as i32);
@@ -507,7 +574,16 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
         0x2a3 => { if t.hover >= 0 { t.hover = -1; bar_changed(); } if t.up { bar_changed(); t.up = false; } return 0; }
         // a mouse that rests is in the way of a film or a game
         0x20 => { if t.gone && b as u16 == 1 { SetCursor(0); return 1; } }
-        0x08 => { release(); return 0; }
+        0xff if t.capture != 0 && a == 0 => {
+            let mut raw = RawMouse::default();
+            let size = std::mem::size_of::<RawMouse>() as u32;
+            let mut n = size;
+            if GetRawInputData(b, 0x10000003, &mut raw, &mut n, std::mem::size_of::<RawHeader>() as u32) == size {
+                queue_motion(&mut t.input, t.capture, &raw);
+            }
+            return DefWindowProcW(w, m, a, b);
+        }
+        0x08 => { free_mouse(); release(); return 0; }
         0x205 | 0x20c => { key(4); return if m == 0x20c { 1 } else { 0 }; }
         // the wheel is a finger that drags (Wm.wheel); a touchpad sends the same in small steps, and to the side as well
         0x20a | 0x20e => {
@@ -523,6 +599,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
         0x100 | 0x104 => {
             // AltGr is Ctrl and Alt for Windows, and types something on many keyboards
             let (ctrl, alt, again) = (GetKeyState(0x11) < 0, GetKeyState(0x12) < 0, b >> 30 & 1 != 0);
+            if a == 0x1b && t.capture != 0 { free_mouse(); return 0; }
             if a == 0x56 && ctrl && !alt { paste(); return 0; }
             // what is for the window and not for the device
             if a == 0x52 && ctrl && !alt { if !again { t.asks.push(Ask::Turn); } t.mute = true; return 0; }
@@ -629,7 +706,7 @@ pub fn pump(m: &mut Machine) {
         t.askew = false;
         unsafe { if !t.big && IsZoomed(t.wnd) == 0 && IsIconic(t.wnd) == 0 && (t.client.0 > t.client.1 - t.bar) != (t.dev.0 > t.dev.1) { let mut r = Rect::default(); GetWindowRect(t.wnd, &mut r); shape(r); } }
     }
-    for i in std::mem::take(&mut t.input) { match i { In::Touch(a, x, y) => m.touch(a, x, y), In::Wheel(x, y, dx, dy, n) => m.wheel(x, y, dx, dy, n), In::Key(d, c, k) => m.key(!d as i32, c, k), In::Text(x) => m.text(&x), In::Half(x) => m.compose(&x) } }
+    for i in std::mem::take(&mut t.input) { match i { In::Relative(id, d) => m.relative_mouse(id, d), In::Touch(a, x, y) => m.touch(a, x, y), In::Wheel(x, y, dx, dy, n) => m.wheel(x, y, dx, dy, n), In::Key(d, c, k) => m.key(!d as i32, c, k), In::Text(x) => m.text(&x), In::Half(x) => m.compose(&x) } }
     let r = std::mem::take(&mut t.again);
     if r.r > r.l { m.expose(IRect::new(r.l, r.t, r.r, r.b)); }
     if !t.shown {

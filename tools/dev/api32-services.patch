@@ -445,11 +445,29 @@ index 98a6622..2d12e7f 100644
          a.name = cls; a.enabled = a.exported = true; a.nonLocalizedLabel = p.nonLocalizedLabel = tr("Files");
          a.theme = !cls.equals("tinydroid.Pick") && !cls.equals("tinydroid.Downloads") && !cls.equals("tinydroid.Crop") && !cls.equals(Tempat.PAGE) ? android.R.style.Theme_Translucent_NoTitleBar : android.R.style.Theme_Material_Light_NoActionBar;
          a.softInputMode = android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN;
+diff --git a/java/tinydroid/Sys.java b/java/tinydroid/Sys.java
+--- a/java/tinydroid/Sys.java
++++ b/java/tinydroid/Sys.java
+@@ -16,6 +16,7 @@
+     static native boolean moves(InputChannel c, int source);
+     /** The number of the window behind a channel */
+     static native long channel(InputChannel c);
++    static native void captureChanged(InputChannel c, boolean on);
+     /** {width, height, dpi, pictures a second, how it is held: quarters of a turn} */
+     public static native int[] display();
+     /** For StorageManager.openProxyFileDescriptor: a way between an app and those who read what it makes, its end for the app, and a file. */
 diff --git a/java/tinydroid/Wm.java b/java/tinydroid/Wm.java
-index 8ba7983..04b94bd 100644
 --- a/java/tinydroid/Wm.java
 +++ b/java/tinydroid/Wm.java
-@@ -154,15 +154,15 @@ public abstract class Wm extends IWindowManager.Stub {
+@@ -17,6 +17,7 @@
+     static Wm get() { if (me == null) me = Sys.implement(Wm.class); return me; }
+
+     static class Win {
++        IBinder inputToken;
+         IWindow client; Id id; WindowManager.LayoutParams a; Win parent; InputChannel in; SurfaceControl sc; final Rect frame = new Rect(); final android.graphics.Point told = new android.graphics.Point(); int reqW, reqH, vis = View.GONE, order, rank; boolean drawn; Splash splash; InsetsState wants; IBinder app; /* the display of the app that it lies on, if not on the screen */ Boards.Board on;
+         boolean shown() { return sc != null && vis == View.VISIBLE && (parent == null || parent.shown()); }
+         int z() { return parent == null ? rank * 100 : parent.z() + sub(a.type); }
+@@ -154,15 +155,15 @@
      ArrayList<Win> sorted() { ArrayList<Win> l = new ArrayList<>(wins); l.sort((x, y) -> y.z() - x.z()); return l; }
      /** The window in front that fills the screen has the status bar in hand, and no other: it is heard when it hides it with a WindowInsetsController. The bar has no surface of its own. */
      private Win holder;
@@ -468,16 +486,55 @@ index 8ba7983..04b94bd 100644
          } catch (RemoteException e) { }
      }
      void refocus() {
-@@ -189,7 +189,7 @@ public abstract class Wm extends IWindowManager.Stub {
-         Win w = of(window);
-         if (w == null || w != focus || captured == on) return;
+@@ -173,8 +174,7 @@
+         if (best == focus) return;
+         Win old = focus;
+         focus = best;
+-        // (a window that loses the focus knows by itself that the pointer is free again)
+-        captured = false;
++        if (captured) changeCapture(old, false);
+         try {
+             // (each of these may wait for the queue of that window, and somebody else may give the focus away meanwhile)
+             if (old != null && focus != old && wins.contains(old)) old.client.windowFocusChanged(false, fingers);
+@@ -185,11 +185,33 @@
+     }
+     /** The window in front wants the pointer for itself alone (View.requestPointerCapture) */
+     private boolean captured;
+-    void capture(IBinder window, boolean on) {
+-        Win w = of(window);
+-        if (w == null || w != focus || captured == on) return;
++    private int captureSession;
++    // A copied input channel shares its original window token. Keep the token
++    // with the window so teardown needs no additional global references.
++    static IBinder inputToken(long id) {
++        if (me != null && id != 0) for (Win w : me.wins) if (Sys.channel(w.in) == id) {
++            if (w.inputToken == null) w.inputToken = new Binder();
++            return w.inputToken;
++        }
++        return null;
++    }
++    void capture(IBinder token, boolean on) {
++        Win w = focus;
++        if (w == null || token == null || token != w.inputToken || captured == on) return;
++        changeCapture(w, on);
++    }
++    private void changeCapture(Win w, boolean on) {
          captured = on;
 -        try { w.client.dispatchPointerCaptureChanged(on); } catch (RemoteException e) { }
-+        // Pointer capture moved to the input dispatcher in Android S.
++        if (on && ++captureSession <= 0) captureSession = 1;
++        Sys.host("capture " + (on ? captureSession : 0));
++        if (w != null) Sys.captureChanged(w.in, on);
++    }
++    private void relative(int session, int action, float x, float y, long time) {
++        if (!captured || session != captureSession || focus == null) return;
++        if (action == -2) { changeCapture(focus, false); return; }
++        MotionEvent e = MotionEvent.obtain(time, time, MotionEvent.ACTION_MOVE, x, y, 0);
++        e.setSource(InputDevice.SOURCE_MOUSE_RELATIVE);
++        if (!Sys.send(focus.in, e)) e.recycle();
      }
      /** Something that is dragged: until the finger goes up it is no longer a touch for any window */
      static class Drag { final IBinder token = new Binder(); SurfaceControl sc; float cx, cy, x, y; android.content.ClipData data; Win over; final ArrayList<Win> told = new ArrayList<>(); boolean dropped; }
-@@ -210,7 +210,7 @@ public abstract class Wm extends IWindowManager.Stub {
+@@ -210,7 +232,7 @@
      private void shadow(Drag g) { if (g.sc == null) return; try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.setLayer(g.sc, 1000000).setPosition(g.sc, g.x - g.cx, g.y - g.cy).setAlpha(g.sc, 0.7071f).show(g.sc).apply(); } }
      private void say(Win w, int what, Drag g, boolean ok) {
          boolean bare = what == DragEvent.ACTION_DRAG_EXITED || what == DragEvent.ACTION_DRAG_ENDED, drop = what == DragEvent.ACTION_DROP;
@@ -486,7 +543,7 @@ index 8ba7983..04b94bd 100644
      }
      /** Where the finger goes that drags */
      private void draw(int action, float x, float y) {
-@@ -282,7 +282,9 @@ public abstract class Wm extends IWindowManager.Stub {
+@@ -282,7 +304,9 @@
      void moved(Win w, boolean draws, android.content.res.Configuration c) {
          layout(w); place(w);
          int b = w.on != null || w.frame.top > 0 ? 0 : barHeight();
@@ -497,7 +554,7 @@ index 8ba7983..04b94bd 100644
      }
      /** It keeps its place, but nothing to draw on. */
      static void bare(Win w) { if (w.sc != null) try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.hide(w.sc); t.remove(w.sc); t.apply(); } w.sc = null; }
-@@ -292,7 +294,7 @@ public abstract class Wm extends IWindowManager.Stub {
+@@ -292,7 +316,7 @@
      public int getDefaultDisplayRotation() { return Sys.display()[4]; }
      void changed(Win w) {
          layout(w); place(w);
@@ -506,7 +563,26 @@ index 8ba7983..04b94bd 100644
      }
      void ime(int h) { if (h == imeHeight) return; imeHeight = h; for (Win w : new ArrayList<>(wins)) changed(w); }
      void focusApp(IBinder t) { }
-@@ -594,6 +596,12 @@ public abstract class Wm extends IWindowManager.Stub {
+@@ -306,6 +330,7 @@
+         Wm w = get();
+         // `at` is in ns, `down` as an app is told
+         long time = at / 1000000;
++        if (action == -1 || action == -2) { w.relative(meta, action, x, y, time); return; }
+         if (key != 0) { int k = w.shortcut(action, key, meta); if (k != key) meta &= ~KeyEvent.META_META_MASK; if (k == KeyEvent.KEYCODE_HOME) home(action); else w.key(action, k, down, time, meta); return; }
+         if (w.drag != null && action != 0) { w.draw(action, x, y); return; }
+         if (action == 0 && w.wheels) w.lift.run();
+@@ -541,6 +566,10 @@
+         return Sys.send(t.in, c);
+     }
+     public boolean injectInputAfterTransactionsApplied(InputEvent e, int mode) { if (Probe.now != null) Probe.robot(); return inject(e, mode); }
++    @Override
++    public boolean injectInputAfterTransactionsApplied(InputEvent e, int mode, boolean waitForAnimations) {
++        return injectInputAfterTransactionsApplied(e, mode);
++    }
+     /** Does whoever sits there use fingers, or keys? What has the focus is only shown for the latter. */
+     boolean fingers = true;
+     public void setInTouchMode(boolean on) { fingers = on; }
+@@ -594,6 +623,12 @@
      abstract static class Session extends IWindowSession.Stub {
          Wm wm;
          public IWindowId getWindowId(IBinder t) { Win w = wm.of(t); if (w == null) return null; if (w.id == null) w.id = new Id(w); return w.id; }
@@ -519,7 +595,7 @@ index 8ba7983..04b94bd 100644
          public int addToDisplayAsUser(IWindow c, int seq, WindowManager.LayoutParams a, int vis, int disp, int user, Rect frame, Rect ci, Rect si, DisplayCutout.ParcelableWrapper cut, InputChannel ch, InsetsState st, InsetsSourceControl[] ctl) {
              Win w = new Win();
              w.client = c;
-@@ -603,7 +611,7 @@ public abstract class Wm extends IWindowManager.Stub {
+@@ -603,7 +638,7 @@
              w.on = Boards.of(disp);
              if (disp != 0 && w.on == null) return WindowManagerGlobal.ADD_INVALID_DISPLAY;
              if (a.type >= 1000 && a.type < 2000) { w.parent = wm.of(a.token); if (w.parent == null) return WindowManagerGlobal.ADD_BAD_SUBWINDOW_TOKEN; w.on = w.parent.on; }
@@ -528,7 +604,7 @@ index 8ba7983..04b94bd 100644
              if (w.on == null) { wm.wins.add(w); wm.restack(); } else { w.rank = w.order; Boards.wins.add(w); }
              wm.layout(w);
              frame.set(w.frame);
-@@ -611,7 +619,7 @@ public abstract class Wm extends IWindowManager.Stub {
+@@ -611,7 +646,7 @@
              int b = w.on != null || w.frame.top > 0 ? 0 : barHeight();
              ci.set(0, wm.barHidden ? 0 : b, 0, 0);
              si.set(0, b, 0, 0);
@@ -537,15 +613,15 @@ index 8ba7983..04b94bd 100644
          }
          public int addToDisplay(IWindow c, int seq, WindowManager.LayoutParams a, int vis, int disp, Rect f, Rect ci, Rect si, DisplayCutout.ParcelableWrapper cut, InputChannel ch, InsetsState st, InsetsSourceControl[] ctl) { return addToDisplayAsUser(c, seq, a, vis, disp, 0, f, ci, si, cut, ch, st, ctl); }
          public void remove(IWindow c) {
-@@ -629,6 +637,11 @@ public abstract class Wm extends IWindowManager.Stub {
+@@ -628,6 +663,11 @@
+             if (wm.holder == w) wm.holder = null;
              wm.restack();
              wm.refocus();
-         }
++        }
 +        public int relayout(IWindow c, WindowManager.LayoutParams a, int rw, int rh, int vis, int flags, long fn, android.window.ClientWindowFrames frames, MergedConfiguration mc, SurfaceControl out, InsetsState st, InsetsSourceControl[] ctl, Point size) {
 +            Win w = wm.of(c);
 +            if (w != null) frames.displayFrame.set(wm.screen(w));
 +            return relayout(c, 0, a, rw, rh, vis, flags, fn, frames.frame, new Rect(), new Rect(), new Rect(), frames.backdropFrame, null, mc, out, st, ctl, size, null);
-+        }
+         }
          public int relayout(IWindow c, int seq, WindowManager.LayoutParams a, int rw, int rh, int vis, int flags, long fn, Rect frame, Rect ci, Rect vi, Rect si, Rect back, DisplayCutout.ParcelableWrapper cut, MergedConfiguration mc, SurfaceControl out, InsetsState st, InsetsSourceControl[] ctl, Point size, SurfaceControl blast) {
              Win w = wm.of(c);
-             if (w == null) return 0;

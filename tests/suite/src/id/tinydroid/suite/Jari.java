@@ -86,10 +86,40 @@ final class Jari {
             ui(s, () -> { ViewGroup p = (ViewGroup) v[0].getParent(); ((ViewGroup) p.getParent()).removeView(p); });
         });
         s.test("the pointer for one alone", () -> {
-            View w = new View(s); float[] got = new float[2]; boolean[] has = { false };
+            until(s::hasWindowFocus, "activity focus");
+            View w = new View(s); float[] got = new float[2];
             ui(s, () -> { s.addContentView(w, new ViewGroup.LayoutParams(9, 9)); w.setFocusableInTouchMode(true); w.requestFocus(); w.setOnCapturedPointerListener((x, e) -> { got[0] += e.getX(); got[1] += e.getY(); return true; }); w.requestPointerCapture(); }); until(w::hasPointerCapture, "captured");
             MotionEvent e = MotionEvent.obtain(1, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, 3, -4, 0); e.setSource(InputDevice.SOURCE_MOUSE_RELATIVE); in.sendTrackballEventSync(e); until(() -> got[0] == 3 && got[1] == -4, "how far it went");
             ui(s, () -> { w.releasePointerCapture(); w.setOnCapturedPointerListener(null); }); until(() -> !w.hasPointerCapture(), "free"); ui(s, () -> ((ViewGroup) w.getParent()).removeView(w));
+        });
+        s.test("pointer capture ends on focus loss", () -> {
+            until(s::hasWindowFocus, "initial focus");
+            View w = new View(s);
+            android.app.Dialog[] dialog = new android.app.Dialog[1];
+            try {
+                ui(s, () -> {
+                    s.addContentView(w, new ViewGroup.LayoutParams(12, 12));
+                    w.setFocusableInTouchMode(true);
+                    w.requestFocus();
+                    w.requestPointerCapture();
+                });
+                until(w::hasPointerCapture, "initial capture");
+                ui(s, () -> { dialog[0] = new android.app.Dialog(s); dialog[0].show(); });
+                until(() -> !s.hasWindowFocus() && !w.hasPointerCapture(), "automatic release");
+                ui(s, () -> dialog[0].dismiss());
+                until(s::hasWindowFocus, "focus restored");
+                eq(w.hasPointerCapture(), false);
+                ui(s, w::requestPointerCapture);
+                until(w::hasPointerCapture, "capture again");
+                ui(s, w::releasePointerCapture);
+                until(() -> !w.hasPointerCapture(), "explicit release");
+            } finally {
+                ui(s, () -> {
+                    if (dialog[0] != null) dialog[0].dismiss();
+                    if (w.hasPointerCapture()) w.releasePointerCapture();
+                    if (w.getParent() != null) ((ViewGroup) w.getParent()).removeView(w);
+                });
+            }
         });
         s.test("a picture goes to the next screen", () -> {
             s.startActivity(new Intent(s, Sini.class)); until(() -> now != null && now.hasWindowFocus(), "the first screen"); Sini a = (Sini) now;

@@ -221,6 +221,15 @@ pub fn inject(vm: &mut Vm, e: InputEv) {
     let l = vm.ext.fw.main_looper;
     if l == 0 { return; }
     let q = &mut vm.ext.fw.loopers[l as usize].cbs;
+    // Relative motion is additive. Never merge across a focus change or button event.
+    if e.action == -1 {
+        if let Some(Cb::Input(_, p)) = q.back_mut() {
+            if p.action == -1 && p.meta == e.meta {
+                p.x += e.x; p.y += e.y; p.time = e.time;
+                return;
+            }
+        }
+    }
     // moves that nobody has looked at yet collapse into the newest one
     if e.action == 2 { if let Some(Cb::Input(_, p)) = q.back_mut() { if p.action == 2 { *p = e; return; } } }
     q.push_back(Cb::Input(0, e));
@@ -256,7 +265,15 @@ pub fn register(n: &mut Nats) {
     n.n("nativeReadFromParcel", |_, _| Ok(0));
     n.n("nativeWriteToParcel", |_, _| Ok(0));
     n.n("nativeGetName", |vm, _| Ok(vm.str_new("channel") as u64));
-    n.n("nativeGetToken", |_, _| Ok(0));
+    n.n("nativeGetToken()Landroid/os/IBinder;", |_, _| Ok(0));
+    n.n("nativeGetToken(J)Landroid/os/IBinder;", |vm, a| {
+        // 12L identifies a window by its shared channel, including copies.
+        let id = a.j(1);
+        if id <= 0 || id as usize > vm.ext.fw.chans.len() { return Ok(0); }
+        let c = vm.boot("Ltinydroid/Wm;");
+        let Some(m) = vm.try_method(c, "inputToken", "(J)Landroid/os/IBinder;") else { return Ok(0) };
+        Err(Trap::call(m, &[a.u(1), a.u(2)]))
+    });
     n.class("Landroid/view/InputEventReceiver;");
     n.n("nativeInit", |vm, a| {
         let id = vm.get_field(a.r(1), "mPtr") as usize;
@@ -292,6 +309,14 @@ pub fn register(n: &mut Nats) {
         if w == 0 { 0 } else { vm.heap.r32(w, vm.heap.referent_off) }
     }
     n.n("channel", |vm, a| Ok(if a.r(0) == 0 { 0 } else { vm.get_field(a.r(0), "mPtr") }));
+    n.n("captureChanged", |vm, a| {
+        let o = ear(vm, a.r(0));
+        if o == 0 { return Ok(0); }
+        let c = vm.boot("Landroid/view/InputEventReceiver;");
+        let m = vm.method(c, "onPointerCaptureEvent", "(Z)V");
+        let m = vm.select(vm.heap.class_of(o), m);
+        Err(Trap::call(m, &[o, a.u(1)]))
+    });
     n.n("moves", |vm, a| {
         let o = ear(vm, a.r(0));
         if o == 0 { return Ok(0); }
