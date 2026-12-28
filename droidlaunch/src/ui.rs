@@ -71,16 +71,36 @@ fn start(h: HWND, t: Target) {
         net: check(4),
         import: check(5),
     };
-    let desktop_arg = match t {
-        Target::TapoPc => Some("--tapo-pc"),
-        Target::GooglePlay { compact } => Some(if compact { "--play-light" } else { "--play" }),
+    let desktop_arg = match &t {
+        Target::PlayApp { package, compact } => {
+            if !play::valid_package(package) {
+                alert(
+                    "Enter the Android package ID from a Play Store link, for example org.fossify.math.",
+                );
+                return;
+            }
+            Some((
+                if *compact {
+                    "--play-light-app"
+                } else {
+                    "--play-app"
+                },
+                Some(package),
+            ))
+        }
+        Target::GooglePlay { compact } => {
+            Some((if *compact { "--play-light" } else { "--play" }, None))
+        }
         _ => None,
     };
-    if let Some(arg) = desktop_arg {
+    if let Some((arg, package)) = desktop_arg {
         // Account services can take a minute to boot. Leave the UI responsive.
         let result = env::current_exe().and_then(|exe| {
             let mut worker = Command::new(exe);
             worker.arg(arg);
+            if let Some(id) = package {
+                worker.arg(id);
+            }
             if s.audio {
                 worker.arg("--sound");
             }
@@ -200,14 +220,39 @@ unsafe extern "system" fn events(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                                 alert(&e.to_string())
                             }
                         }
-                        15 | 18 => start(
+                        15 => start(
                             h,
                             Target::GooglePlay {
-                                compact: w & 65535 == 18,
+                                compact: SendMessageW(GetDlgItem(h, 6), BM_GETCHECK, 0, 0) == 1,
                             },
                         ),
                         16 => start(h, Target::ClashPc),
-                        19 => start(h, Target::TapoPc),
+                        i @ (40..=43 | 45) => {
+                            let package = if i == 45 {
+                                let mut buf = [0u16; 257];
+                                let len = GetWindowTextW(
+                                    GetDlgItem(h, 44),
+                                    buf.as_mut_ptr(),
+                                    buf.len() as i32,
+                                );
+                                if len as usize >= buf.len() - 1 {
+                                    alert("The package ID is too long.");
+                                    return 0;
+                                }
+                                String::from_utf16_lossy(&buf[..len as usize])
+                                    .trim()
+                                    .to_owned()
+                            } else {
+                                play::SHORTCUTS[i - 40].1.to_owned()
+                            };
+                            start(
+                                h,
+                                Target::PlayApp {
+                                    package,
+                                    compact: SendMessageW(GetDlgItem(h, 6), BM_GETCHECK, 0, 0) == 1,
+                                },
+                            )
+                        }
                         i @ 20..=24 => start(h, Target::Phone(i - 20)),
                         _ => {}
                     }
@@ -301,11 +346,13 @@ pub fn show(s: Settings) {
         let add = |id: usize, text: &str, x, y, width, height| {
             let (typ, style) = match id {
                 0 | 99 => ("STATIC", 0),
-                1..=5 => ("BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
+                46 => ("STATIC", 0x12), // SS_ETCHEDFRAME
+                1..=6 => ("BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
+                44 => ("EDIT", WS_TABSTOP | ES_AUTOHSCROLL as u32),
                 _ => ("BUTTON", WS_TABSTOP),
             };
             let control = CreateWindowExW(
-                0,
+                if id == 44 { WS_EX_CLIENTEDGE } else { 0 },
                 wide(typ).as_ptr(),
                 wide(text).as_ptr(),
                 WS_CHILD | WS_VISIBLE | style,
@@ -367,19 +414,24 @@ pub fn show(s: Settings) {
                 }
             }
         }
-        add(99, "Google Play on this PC", 22, 317, 330, 30);
-        add(19, "Tapo on PC", 375, 310, 175, 36);
-        add(
-            0,
-            "Optional Android 16 emulator. Local APKs run without starting it.",
-            22,
-            352,
-            535,
-            24,
+        add(99, "Google Play on this PC", 22, 314, 237, 30);
+        add(6, "Light mode", 278, 314, 116, 30);
+        add(15, "Play Store", 412, 309, 138, 36);
+        for (i, (label, _)) in play::SHORTCUTS.iter().enumerate() {
+            add(40 + i, label, 22 + i as i32 * 134, 352, 126, 36);
+        }
+        add(0, "App ID", 22, 404, 55, 26);
+        add(44, "", 81, 401, 165, 27);
+        add(46, "", 79, 399, 169, 31);
+        // EM_SETCUEBANNER displays a hint only while the edit control is empty.
+        SendMessageW(
+            GetDlgItem(h, 44),
+            0x1501,
+            1,
+            wide("e.g. org.fossify.math").as_ptr() as isize,
         );
-        add(18, "Play Light", 22, 385, 147, 39);
-        add(15, "Play Standard", 179, 385, 151, 39);
-        add(16, "Clash of Clans (web)", 340, 385, 210, 39);
+        add(45, "Open app", 254, 396, 104, 36);
+        add(16, "Clash of Clans (web)", 366, 396, 184, 36);
         add(99, "From your Android phone", 22, 444, 520, 30);
         add(
             0,

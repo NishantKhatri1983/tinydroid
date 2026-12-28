@@ -99,59 +99,132 @@ fn verify_target(adb: &Path, name: &str) -> io::Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-pub enum App {
-    Store,
-    Tapo,
+pub const TAPO: &str = "com.tplink.iot";
+pub const SHORTCUTS: [(&str, &str); 4] = [
+    ("Tapo on PC", TAPO),
+    ("Prime Video", "com.amazon.avod.thirdpartyclient"),
+    ("JioHotstar", "in.startv.hotstar"),
+    ("Clash of Clans", "com.supercell.clashofclans"),
+];
+
+// ADB joins its shell arguments into a remote command. Validate both values
+// from Windows and the component name returned by Android before using them.
+pub fn valid_package(id: &str) -> bool {
+    id.len() <= 255
+        && id.contains('.')
+        && id.split('.').all(|part| {
+            part.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
 }
 
-impl App {
-    fn destination(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Store => ("-p", "com.android.vending"),
-            // Tapo 3.23 resolves through PackageManager but rejects a package-only launch.
-            Self::Tapo => ("-n", "com.tplink.iot/.view.welcome.StartupActivity"),
+fn component<'a>(response: &'a str, package: &str) -> io::Result<Option<&'a str>> {
+    if response.trim() == "No activity found" {
+        return Ok(None);
+    }
+    let last = response.lines().last().unwrap_or("").trim();
+    if let Some((owner, class)) = last.split_once('/') {
+        let class = class.strip_prefix('.').unwrap_or(class);
+        if owner == package
+            && class.split('.').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+            })
+        {
+            return Ok(Some(last));
         }
     }
+    Err(err(
+        "Android returned an unexpected launcher activity. Open the app from the Android home screen.",
+    ))
 }
 
-fn open_app(adb: &Path, name: &str, app: App) -> io::Result<()> {
+fn open_app(adb: &Path, name: &str, package: Option<&str>) -> io::Result<()> {
     verify_target(adb, name)?;
-    let (selector, target) = app.destination();
-    let result = adb_query(
+    let target = package.unwrap_or("com.android.vending");
+    if !valid_package(target) {
+        return Err(err("Enter an Android package ID such as org.fossify.math."));
+    }
+    let found = adb_query(
         adb,
         &[
             "-s",
             SERIAL,
             "shell",
-            "am",
-            "start",
+            "cmd",
+            "package",
+            "resolve-activity",
+            "--brief",
+            "--user",
+            "0",
             "-a",
             "android.intent.action.MAIN",
             "-c",
             "android.intent.category.LAUNCHER",
-            "-f",
-            "0x10200000",
-            selector,
+            "-p",
             target,
         ],
     )?;
+    let result = match component(&found, target)? {
+        Some(activity) => adb_query(
+            adb,
+            &[
+                "-s",
+                SERIAL,
+                "shell",
+                "am",
+                "start",
+                "--user",
+                "0",
+                "-a",
+                "android.intent.action.MAIN",
+                "-c",
+                "android.intent.category.LAUNCHER",
+                "-f",
+                "0x10200000",
+                "-n",
+                &format!("'{activity}'"),
+            ],
+        )?,
+        None if target == "com.android.vending" => {
+            return Err(err("The Play Store is not ready in this Android profile."));
+        }
+        // The user decides whether to install, sign in or purchase inside the Store.
+        None => adb_query(
+            adb,
+            &[
+                "-s",
+                SERIAL,
+                "shell",
+                "am",
+                "start",
+                "--user",
+                "0",
+                "-a",
+                "android.intent.action.VIEW",
+                "-d",
+                &format!("https://play.google.com/store/apps/details?id={target}"),
+                "-p",
+                "com.android.vending",
+            ],
+        )?,
+    };
     if result.contains("Error:") || !result.contains("Starting:") {
-        return Err(err(match app {
-            App::Store => {
-                "Google Play did not open automatically. Open Play Store in the Android window."
-            }
-            App::Tapo => {
-                "Tapo could not open. Install TP-Link Tapo in the desktop Android profile first."
-            }
-        }));
+        return Err(err(
+            "Android could not open this app or its Play Store page. Check the Android window.",
+        ));
     }
     Ok(())
 }
 
-pub fn launch(audio: bool, compact: bool, app: App) -> io::Result<()> {
+pub fn launch(audio: bool, compact: bool, package: Option<&str>) -> io::Result<()> {
+    if package.is_some_and(|p| !valid_package(p)) {
+        return Err(err("Enter an Android package ID such as org.fossify.math."));
+    }
     let mut cmd = desktop(audio, compact)?;
-    if matches!(app, App::Tapo) {
+    if package == Some(TAPO) {
         // Avoid the Vulkan path that stalled during Tapo onboarding.
         cmd.args(["-feature", "-Vulkan"]);
     }
@@ -162,7 +235,7 @@ pub fn launch(audio: bool, compact: bool, app: App) -> io::Result<()> {
         .lines()
         .any(|s| s.split_whitespace().next() == Some(SERIAL))
     {
-        return open_app(&adb, NAME, app);
+        return open_app(&adb, NAME, package);
     }
     let mut child = cmd.spawn()?;
     let start = std::time::Instant::now();
@@ -180,16 +253,15 @@ pub fn launch(audio: bool, compact: bool, app: App) -> io::Result<()> {
             )
             .is_ok_and(|v| v.trim() == "1")
         {
-            // Android can announce boot completion before the Store launcher
-            // activity resolves. Let Play services finish initialising first.
-            std::thread::sleep(std::time::Duration::from_secs(9));
+            // Query the package manager as soon as Android is ready. Retry if
+            // startup is still in progress instead of charging every launch 9s.
             for _ in 0..4 {
-                if open_app(&adb, NAME, app).is_ok() {
+                if open_app(&adb, NAME, package).is_ok() {
                     return Ok(());
                 }
                 std::thread::sleep(std::time::Duration::from_secs(2));
             }
-            return open_app(&adb, NAME, app);
+            return open_app(&adb, NAME, package);
         }
     }
     Err(err(
@@ -226,15 +298,97 @@ mod tests {
         let adb =
             PathBuf::from(env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
         assert!(verify_target(&adb, NAME).is_err());
-        open_app(&adb, "DroidLaunch_Play_36", App::Store).unwrap();
+        open_app(&adb, "DroidLaunch_Play_36", None).unwrap();
+    }
+    #[test]
+    fn validate_play_routes() {
+        for (_, id) in SHORTCUTS {
+            assert!(valid_package(id))
+        }
+        for v in ["org.fossify.math", "abc.X1_y2", "net.gsantner.markor"] {
+            assert!(valid_package(v))
+        }
+        for v in [
+            "",
+            "a",
+            "a.2b",
+            "a..b",
+            ".example",
+            "abc.",
+            "com.game -p other",
+            "x.y/z",
+            "x.y;cmd",
+            "x.y&more",
+            "x.y\n",
+            "x.y'",
+        ] {
+            assert!(!valid_package(v))
+        }
+        let p = "org.fossify.math";
+        let ok = "org.fossify.math/.activities.SplashActivity.Green";
+        assert_eq!(
+            component(&format!("priority=0\r\n{ok}\r\n"), p).unwrap(),
+            Some(ok)
+        );
+        assert_eq!(component("No activity found\n", p).unwrap(), None);
+        for s in [
+            "",
+            "Some error",
+            "other.pkg/.Activity",
+            "org.fossify.math/.A;exit",
+            "org.fossify.math/.A'",
+            "org.fossify.math/..Foo",
+        ] {
+            assert!(component(s, p).is_err())
+        }
+        assert!(component("org.fossify.math/.Main$Start", p).is_ok());
+    }
+    #[test]
+    #[ignore = "requires the isolated test emulator with Fossify Calculator and Markor installed"]
+    fn launch_sample_apps() {
+        assert_eq!(env::var("ADB_SERVER_SOCKET").as_deref(), Ok("tcp:5043"));
+        let adb =
+            PathBuf::from(env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+        for id in [
+            "org.fossify.math",
+            "net.gsantner.markor",
+            "com.supercell.clashofclans",
+        ] {
+            open_app(&adb, "DroidLaunch_Play_36", Some(id)).unwrap();
+            let expected = if id == "com.supercell.clashofclans" {
+                "com.android.vending"
+            } else {
+                id
+            };
+            // A splash screen can briefly own the foreground, then start
+            // onboarding over the next test. Wait for the package to settle.
+            let mut consecutive = 0;
+            for _ in 0..12 {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let focus = adb_query(
+                    &adb,
+                    &[
+                        "-s",
+                        SERIAL,
+                        "shell",
+                        "dumpsys activity activities | grep topResumedActivity",
+                    ],
+                )
+                .unwrap();
+                if focus.contains(&format!(" {expected}/")) {
+                    consecutive += 1;
+                    if consecutive == 3 {
+                        break;
+                    }
+                } else {
+                    consecutive = 0;
+                }
+            }
+            assert_eq!(consecutive, 3, "Expected foreground package {expected}");
+        }
     }
     #[test]
     fn launch_configuration() {
-        assert_eq!(
-            App::Tapo.destination(),
-            ("-n", "com.tplink.iot/.view.welcome.StartupActivity")
-        );
-        assert_eq!(App::Store.destination(), ("-p", "com.android.vending"));
         let quiet = options(false, false);
         assert!(!quiet.contains(&"-lowram"));
         let light = options(false, true);
