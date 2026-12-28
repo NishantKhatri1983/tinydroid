@@ -230,7 +230,7 @@ struct F { h: H, name: String, ram: bool, id: Option<Id> }
 struct Held { h: H, path: Vec<u16>, used: u64, at: std::time::Instant, kept: Kept, gone: bool }
 /// Marked as temporary
 const TEMP: u32 = 0x100;
-pub struct HostFs { sys: Vec<u16>, data: Vec<u16>, extra: HashMap<String, Vec<u16>>, lent: bool, pc: Option<Vec<u16>>, links: HashMap<String, String>, fds: Vec<Option<F>>, trash: u32,
+pub struct HostFs { sys: Vec<u16>, data: Vec<u16>, extra: HashMap<String, Vec<u16>>, video: Option<std::fs::File>, lent: bool, pc: Option<Vec<u16>>, links: HashMap<String, String>, fds: Vec<Option<F>>, trash: u32,
     /// by the number that Windows has for the file; how many bytes they may have, what was written to them since somebody looked, uses so far
     held: HashMap<Id, Held>, most: u64, grown: u64, uses: u64,
     /// those where something waits to be put into the file, and since when; when all of them were looked at
@@ -249,7 +249,7 @@ impl HostFs {
         let mut m = [0u64; 8];
         m[0] = 64;
         let free = if unsafe { GlobalMemoryStatusEx(m.as_mut_ptr()) } != 0 { m[2] } else { 1 << 30 };
-        HostFs { sys: root(sys), data: root(data), extra: HashMap::new(), lent: false, pc: None, links, fds: vec![], trash: 0, held: HashMap::new(), most: disk::most(free).max(1 << 20), grown: 0, uses: 0, late: vec![], since: 0, looked: 0, now: 0, journals: HashMap::new() }
+        HostFs { sys: root(sys), data: root(data), extra: HashMap::new(), video: None, lent: false, pc: None, links, fds: vec![], trash: 0, held: HashMap::new(), most: disk::most(free).max(1 << 20), grown: 0, uses: 0, late: vec![], since: 0, looked: 0, now: 0, journals: HashMap::new() }
     }
     /// Does it have to be on the disk? What is in a cache can be fetched again, a journal is gone in a moment.
     fn brief(p: &str) -> bool { !disk::safe() && (disk::cache(p).is_some() || disk::shared(p) || disk::journal(p)) }
@@ -319,6 +319,29 @@ impl HostFs {
         for (n, h) in crate::fonts::lent() { if !self.there(&n) { self.bind(&n, &h); } }
     }
     pub fn bind(&mut self, guest: &str, host: &str) { self.extra.insert(guest.into(), root(host)); }
+    /// Only this file, never its directory. Hold it open without write/delete
+    /// sharing until the guest exits, even between the player's seeks and reopens.
+    pub fn bind_video(&mut self, arg: &str) -> Result<(), String> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::path::Path;
+        let (name, path) = arg.split_once('=').ok_or("Missing video path")?;
+        let (stamp, ext) = name.strip_prefix("dl-").and_then(|s| s.split_once('.')).ok_or("Invalid video name")?;
+        let source = Path::new(path);
+        if self.video.is_some() || !(1..=39).contains(&stamp.len()) || !stamp.bytes().all(|b| b.is_ascii_digit())
+            || !matches!(ext, "mp4" | "mkv" | "mov" | "webm" | "avi" | "m4v")
+            || !source.is_absolute() || !source.extension().is_some_and(|x| x.eq_ignore_ascii_case(ext)) {
+            return Err("Expected a single absolute video path with a matching extension".into());
+        }
+        let guest = format!("/storage/emulated/0/Movies/{name}");
+        if self.there(&guest) { return Err("A video with this guest name already exists".into()); }
+        let source = source.canonicalize().map_err(|e| e.to_string())?;
+        if !source.is_file() { return Err("Expected a regular video file".into()); }
+        let file = std::fs::OpenOptions::new().read(true).share_mode(1).open(&source)
+            .map_err(|e| format!("Cannot open video for read-only playback: {e}"))?;
+        self.bind(&guest, source.to_str().ok_or("Invalid video path")?);
+        self.video = Some(file);
+        Ok(())
+    }
     /// Let the guest see a folder of this computer.
     pub fn share(&mut self, host: &str) -> Result<(), String> { use std::os::windows::ffi::OsStrExt; let p = std::fs::canonicalize(host).map_err(|e| format!("{host}: {e}"))?; if !p.is_dir() { return Err(format!("{host} is not a folder")); } let mut v: Vec<u16> = p.as_os_str().encode_wide().collect(); while v.last() == Some(&('\\' as u16)) { v.pop(); } self.pc = Some(v); Ok(()) }
     fn real(&self, p: &str) -> (Vec<u16>, bool) {
@@ -545,7 +568,7 @@ impl Fs for HostFs {
         if a == u32::MAX { return Err(last()); }
         if a & DIR == 0 { return Err(ENOTDIR); }
         let mut v: Vec<String> = names(&p).map_err(errno)?.iter().map(|n| wild(n)).filter(|s| s != "." && s != "..").collect();
-        let pre = format!("{}/", norm(path));
+        let pre = format!("{}/", self.called(path));
         v.extend(self.extra.keys().chain(self.links.keys()).filter_map(|k| k.strip_prefix(&pre)).filter(|k| !k.contains('/')).map(|k| k.to_string()));
         if self.pc.is_some() && matches!(pre.as_str(), "/sdcard/" | "/storage/emulated/0/") { v.push("Computer".into()); }
         if crate::vault::above(path) { v.retain(|n| !crate::vault::ours(&format!("{pre}{n}"))); }
@@ -556,7 +579,7 @@ impl Fs for HostFs {
     fn mkdir(&mut self, path: &str) -> Result<(), i32> { let (p, w) = self.real(path); if !w { return Err(30); } let o = self.ours(&p); let r = patient(o, wait(o), &p, || done(unsafe { CreateDirectoryW(z(&p).as_ptr(), 0) })).map_err(errno); ahead::WHO.store(ahead::NOBODY, Relaxed); r }
     fn remove(&mut self, path: &str, dir: Option<bool>) -> Result<(), i32> { let r = self.remove_(path, dir); ahead::WHO.store(ahead::NOBODY, Relaxed); r }
     fn rename(&mut self, a: &str, b: &str) -> Result<(), i32> { let r = self.rename_(a, b); ahead::WHO.store(ahead::NOBODY, Relaxed); r }
-    fn set_mtime(&mut self, p: &str, t: i64) -> Result<(), i32> { let h = create(&self.real(p).0, 0x100, 3, 0x0200_0000)?; let t = time(t); let ok = unsafe { SetFileTime(h, std::ptr::null(), std::ptr::null(), &t) != 0 }; unsafe { CloseHandle(h); } if ok { Ok(()) } else { Err(5) } }
+    fn set_mtime(&mut self, p: &str, t: i64) -> Result<(), i32> { let (path, writable) = self.real(p); if !writable { return Err(30); } let h = create(&path, 0x100, 3, 0x0200_0000)?; let t = time(t); let ok = unsafe { SetFileTime(h, std::ptr::null(), std::ptr::null(), &t) != 0 }; unsafe { CloseHandle(h); } if ok { Ok(()) } else { Err(5) } }
     fn readlink(&mut self, p: &str) -> Result<String, i32> { self.links.get(&norm(p)).cloned().ok_or(EINVAL) }
     fn map(&mut self, h: u32, off: u64, len: usize, write: bool, shared: bool) -> Result<*mut u8, i32> {
         self.due(h);
@@ -584,3 +607,57 @@ impl Fs for HostFs {
     fn space(&self) -> (u64, u64) { let (mut f, mut t) = (0, 0); if unsafe { GetDiskFreeSpaceExW(z(&self.data).as_ptr(), &mut f, &mut t, std::ptr::null_mut()) } != 0 { (f.min(64 << 30), t.min(128 << 30)) } else { (6 << 30, 16 << 30) } }
 }
 pub fn reclaim(deep: bool, most: u64) -> (usize, usize, bool) { super::mem::reclaim(deep, most) }
+
+#[cfg(test)]
+mod video_tests {
+    use super::*;
+    #[test]
+    fn one_read_only_movie() {
+        let dir = std::env::temp_dir().join(format!("tiny-video-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&dir).unwrap();
+        let source = dir.join("film = one.MP4");
+        std::fs::write(&source, b"original movie").unwrap();
+        std::fs::write(dir.join("private.txt"), b"private").unwrap();
+        let data = dir.join("guest");
+        let mut fs = HostFs::new(dir.to_str().unwrap(), data.to_str().unwrap());
+        let path = source.to_str().unwrap();
+        for arg in ["dl-1.mp4=file.mp4", "dl-1.mp4=.", "dl-1.mp4=missing", "../dl-1.mp4=x"] {
+            assert!(fs.bind_video(arg).is_err());
+        }
+        for alias in ["dl-1.mkv", "dl-../../outside.mp4", "dl-.mp4", "film.mp4", "dl-1.txt"] {
+            assert!(fs.bind_video(&format!("{alias}={path}")).is_err());
+        }
+        let bad = dir.join("dir.mp4");
+        std::fs::create_dir(&bad).unwrap();
+        assert!(fs.bind_video(&format!("dl-1.mp4={}", bad.display())).is_err());
+        std::fs::write(data.join("storage/emulated/0/Movies/dl-2.mp4"), b"local").unwrap();
+        assert!(fs.bind_video(&format!("dl-2.mp4={path}")).is_err());
+        fs.bind_video(&format!("dl-1.mp4={path}")).unwrap();
+        assert!(fs.bind_video(&format!("dl-3.mp4={path}")).is_err());
+        assert!(std::fs::OpenOptions::new().write(true).open(&source).is_err());
+        for root in ["/sdcard/Movies", "/storage/emulated/0/Movies"] {
+            let file = format!("{root}/dl-1.mp4");
+            let other = format!("{root}/private.txt");
+            assert_eq!(fs.list(root).unwrap(), ["dl-1.mp4","dl-2.mp4"]);
+            assert!(fs.open(&other, 0, 0).is_err());
+            assert_eq!(fs.stat(&file, true).unwrap().size, 14);
+            assert_eq!(fs.open(&file, 2 | O_TRUNC, 0), Err(30));
+            assert_eq!(fs.set_mtime(&file, 0), Err(30));
+            assert_eq!(fs.remove(&file, None), Err(30));
+            assert_eq!(fs.rename(&file, &other), Err(30));
+            assert_eq!(fs.rename(&other, &file), Err(30));
+            let h = fs.open(&file, 0, 0).unwrap();
+            let mut buf = [0; 5];
+            assert_eq!(fs.read(h, 9, &mut buf).unwrap(), 5);
+            assert_eq!(&buf, b"movie");
+            assert!(fs.write(h, 0, b"x").is_err());
+            assert!(fs.truncate(h, 0).is_err());
+            fs.close(h);
+        }
+        drop(fs);
+        assert_eq!(std::fs::read(&source).unwrap(), b"original movie");
+        assert!(std::fs::OpenOptions::new().write(true).open(&source).is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

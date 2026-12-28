@@ -33,6 +33,12 @@ Set `TINYDROID_FULLSCREEN=1` to start in full screen or `0` for a window. F11 an
 
 In a local test the five unchanged MX Quiet v6 splits installed together. A file VIEW intent opened the player, decoded H.264 frames advanced, and an AAC test tone produced nonzero PCM. No APKs, videos, SDK archives or generated images are included here.
 
+### Direct local video on Windows
+
+The Windows host accepts `--video-file "dl-123.mp4=C:\Videos\example.mp4"` alongside an app launch. This exposes a single read-only file as `/storage/emulated/0/Movies/dl-123.mp4` and through the equivalent `/sdcard/Movies` path. Use an unused numeric name and a matching file extension. The binding belongs to the current runtime process. The host strips the option when handing off to another app and releases its file handle on exit. The source path is visible in the local process command line. The containing directory is never shared by this option. Apps can still read the selected content, so use trusted apps and leave networking off for local movies.
+
+Run `cargo test --profile quick --locked --no-default-features -p tinydroid --bin tinydroid one_read_only_movie` on Windows to check seeking, both aliases, collision handling, blocked writes and cleanup. For an end-to-end check, play a local MP4 using DroidLaunch, check that frames advance, close the player and compare the original file hash. Repeat with **Keep a video copy** selected and check for a new byte-identical file in Movies.
+
 ## Live viewing and the launcher
 
 The optional [DroidLaunch Windows utility](../droidlaunch/README.md) uses a local, single-viewer session. Set `TINYDROID_AUDIO=0` for silent browser and Windows sessions. If `TINYDROID_VIEW_LEASE` points to a marker file, the server checks at least once per second and flushes guest storage before exiting when the file is removed. Keep this file outside guest storage. Without this environment variable the original server lifecycle applies.
