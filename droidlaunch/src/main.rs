@@ -6,6 +6,7 @@ use std::{
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
+mod pins;
 mod play;
 mod ui;
 const MX: &str = "/data/app/com.mxtech.videoplayer.qt";
