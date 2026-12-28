@@ -48,7 +48,7 @@ enum Target {
     File(PathBuf),
     Phone(usize),
     GooglePlay { compact: bool },
-    TapoPc,
+    PlayApp { package: String, compact: bool },
     ClashPc,
 }
 fn err(s: &str) -> io::Error {
@@ -275,7 +275,7 @@ fn local(base: &Path, t: Target, s: Settings) -> io::Result<Command> {
                 }
             }
         }
-        Target::Phone(_) | Target::GooglePlay { .. } | Target::ClashPc | Target::TapoPc => {
+        Target::Phone(_) | Target::GooglePlay { .. } | Target::ClashPc | Target::PlayApp { .. } => {
             unreachable!()
         }
     }
@@ -296,8 +296,10 @@ fn stop_view(base: &Path) -> io::Result<()> {
 }
 fn run(t: Target, s: Settings) -> io::Result<()> {
     match t {
-        Target::GooglePlay { compact } => return play::launch(s.audio, compact, play::App::Store),
-        Target::TapoPc => return play::launch(s.audio, false, play::App::Tapo),
+        Target::GooglePlay { compact } => return play::launch(s.audio, compact, None),
+        Target::PlayApp { package, compact } => {
+            return play::launch(s.audio, compact, Some(&package));
+        }
         Target::ClashPc => return ui::clash_pc(),
         _ => {}
     }
@@ -355,7 +357,22 @@ fn main() {
             Some("--home") => target = Some(Target::Home),
             Some("--mx") => target = Some(Target::Mx),
             Some("--live") => target = Some(Target::Live),
-            Some("--tapo-pc") => target = Some(Target::TapoPc),
+            Some("--tapo-pc") => {
+                target = Some(Target::PlayApp {
+                    package: play::TAPO.into(),
+                    compact: false,
+                })
+            }
+            Some("--play-app" | "--play-light-app") => {
+                let package = args
+                    .next()
+                    .and_then(|s| s.into_string().ok())
+                    .unwrap_or_default();
+                target = Some(Target::PlayApp {
+                    package,
+                    compact: arg == "--play-light-app",
+                });
+            }
             Some("--play") => target = Some(Target::GooglePlay { compact: false }),
             Some("--play-light") => target = Some(Target::GooglePlay { compact: true }),
             Some("--clash-pc") => target = Some(Target::ClashPc),

@@ -10,7 +10,7 @@ Windows x64 launcher written in Rust. The native window uses the Windows message
 - Opening an offline local video starts MX without the optional Chrome and WebView2 helpers for that session. Embedded web pages will be unavailable until you reopen the app normally. The MX catalog, other APKs and network-enabled imports retain their normal web support.
 - Choose **MX Quiet online** to launch Android 12L with networking. Select **Video** in MX, then a show. The regular **MX Quiet** button follows the Allow network setting. Standalone APKs start offline by default.
 - Full screen is on by default. Use F11 or Alt+Enter to toggle the Windows runtime. The video player's expand button switches to landscape. Laptop sound is opt-in at launch. The launcher never adjusts system volume.
-- **Tapo on PC** opens the installed TP-Link Tapo app in the optional Android 16 desktop profile. Install it there first through Google Play or a trusted installation from your own device. This shortcut uses the standard memory profile with Vulkan disabled on a cold start. If the desktop emulator is already running, its existing memory, graphics and audio settings stay active. Complete sign-in and two-step verification inside Tapo. The launcher does not request or store your credentials.
+- **Tapo on PC** opens the installed TP-Link Tapo app in the optional Android 16 desktop profile. Install it there first through Google Play or a trusted installation from your own device. On a cold start, this shortcut disables Vulkan and uses the selected memory profile. If the desktop emulator is already running, its existing memory, graphics and audio settings stay active. Complete sign-in and two-step verification inside Tapo. The launcher does not request or store your credentials.
 - The phone buttons use a separate virtual display on one authorized Android device. Sign in on your own device. Alt+F toggles the phone viewer. Its audio option requests capturable playback only. An app may block display mirroring or audio capture. The phone can still produce sound. These shortcuts require the apps to be installed on the phone.
 - TinyDroid runs one instance at a time. Close an existing native window before switching Android versions or launch settings. A native launch ends a live viewer started by this launcher.
 
@@ -30,9 +30,11 @@ For optional phone mode, install the [official Windows scrcpy 5.2 release](https
 
 ## Google Play on Windows
 
-The Google emulator is optional. Launching an APK, an imported video, MX Quiet or Android home never starts it. The **Play Light** button (`DroidLaunch.exe --play-light`) requests 2048 MiB of guest RAM. **Play Standard** (`DroidLaunch.exe --play`) uses the configured 2560 MiB. Both modes share a profile. Close its window before changing the memory or audio setting. If already running, the launcher reopens Play Store on that device.
+The Google emulator is optional. Launching a local APK, video, MX Quiet or Android home keeps it closed. **Play Store** opens the Google Play app in a separate Android 16 environment for local development and debugging. **Light mode** requests 2048 MiB of guest RAM for any PC app shortcut. Leaving it clear uses the configured 2560 MiB. Close the Android window to apply changes to memory, graphics or sound. The launcher reuses an existing session.
 
-Either button opens the Play Store in a separate Android 16 emulator for local development and debugging. Enter account information only in Google's own window. Its apps and sign-in state stay in the desktop device, separate from TinyDroid and the live browser view. Closing the emulator preserves local data. The launcher does not read the sign-in fields.
+Use **Tapo on PC**, **Prime Video**, **JioHotstar** or **Clash of Clans** in the Google Play section to open an installed app. For other apps, paste the package ID from the `id=` parameter of a Play Store link in **App ID**, then select **Open app**. For example, use `org.fossify.math` for Fossify Calculator. The launcher asks the Android package manager for that app's launcher activity. If Android reports none, DroidLaunch requests its page in the official Play Store. The Store can ask you to sign in first. Select the shortcut again after installing. The launcher never installs, purchases or signs in automatically.
+
+Enter Google account information only in Google's own Android screen. Apps and sign-in state stay in the desktop device, separate from TinyDroid and the live browser view. Closing the emulator preserves local data. The launcher does not read the sign-in fields. A Google account in Play Store does not guarantee Play Games authentication or video playback. Apps may require supported hardware, a particular region or a certified device.
 
 For a fresh machine, set `ANDROID_HOME` to an Android SDK with the emulator, platform tools, current command-line tools, a working JDK, hardware virtualization and the API 36 Google Play x86_64 system image installed through SDK Manager under the applicable terms. Run `.\Setup-Play.ps1` once in PowerShell. The script creates `DroidLaunch_Desktop_36` under your Windows profile and refuses to overwrite an existing device. Run `DroidLaunch.exe --check-play` to check the profile and image configuration without starting the device. Exit code 0 indicates a match.
 
@@ -40,7 +42,7 @@ The emulator requires internet access for Google Play and uses two virtual CPUs.
 
 The memory setting is for the guest. The Windows process also needs memory for graphics, virtualization and other work. In a Windows x64 development test using the same clean API 36 profile with software rendering, the standard and light processes peaked at 3748 and 3285 MiB respectively through the first 73 seconds of startup and Store access. The lighter setting took more CPU time in that sample. The 1536 MiB trial caused considerably higher CPU use, so it is not a preset. These single runs do not predict a specific application's performance. Use Standard if a game or app is closed under memory pressure.
 
-The Store and the Google email prompt were verified on a clean test profile. Account authentication, OTP, purchases and individual game compatibility are unverified. Apps can require specific hardware, certification or a supported device. **Clash of Clans on PC (web)** opens the [Google Play Games listing](https://play.google.com/pc-store/games/details?id=com.supercell.clashofclans&sredirect=1) for the Windows version in your browser. It does not install the game.
+Fossify Calculator and Markor opened in the isolated test profile. With Clash of Clans absent, the Play Store opened and the Google sign-in flow reached the email form. Account authentication, OTP, purchases and individual game compatibility are unverified. Apps can require specific hardware, certification or a supported device. **Clash of Clans on PC (web)** opens the [Google Play Games listing](https://play.google.com/pc-store/games/details?id=com.supercell.clashofclans&sredirect=1) for the Windows version in your browser. It does not install the game.
 
 ## Shortcuts
 
@@ -52,6 +54,8 @@ DroidLaunch.exe --mx --net --sound
 DroidLaunch.exe --window --android11 --home
 DroidLaunch.exe --tapo-pc
 DroidLaunch.exe --phone tapo
+DroidLaunch.exe --play-app com.amazon.avod.thirdpartyclient
+DroidLaunch.exe --play-light-app org.fossify.math
 DroidLaunch.exe --play-light
 DroidLaunch.exe --play
 DroidLaunch.exe --live --net
