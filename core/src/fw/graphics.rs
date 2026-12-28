@@ -410,6 +410,11 @@ fn canvas_draws(n: &mut Nats, cls: &'static str) {
         cv(a.j(0)).emit(Op::Path(Rc::new(p), snap(a.j(9))));
         Ok(0)
     });
+    n.n("nPunchHole(JFFFFFF)V", |_, a| {
+        let clear = Rc::new(Paint { mode: CLEAR, ..Default::default() });
+        cv(a.j(0)).emit(Op::RRect(Rect::new(a.f(2), a.f(3), a.f(4), a.f(5)), a.f(6), a.f(7), clear));
+        Ok(0)
+    });
     n.n("nDrawRoundRect(JFFFFFFJ)V", |_, a| { cv(a.j(0)).emit(Op::RRect(Rect::new(a.f(2), a.f(3), a.f(4), a.f(5)), a.f(6), a.f(7), snap(a.j(8)))); Ok(0) });
     n.n("nDrawDoubleRoundRect(JFFFFFFFFFFFFJ)V", |_, a| { let mut p = Path::default(); p.rrect(&Rect::new(a.f(2), a.f(3), a.f(4), a.f(5)), &[(a.f(6), a.f(7)); 4], true); p.rrect(&Rect::new(a.f(8), a.f(9), a.f(10), a.f(11)), &[(a.f(12), a.f(13)); 4], false); cv(a.j(0)).emit(Op::Path(Rc::new(p), snap(a.j(14)))); Ok(0) });
     n.n("nDrawDoubleRoundRect(JFFFF[FFFFF[FJ)V", |vm, a| {
@@ -540,7 +545,17 @@ pub fn register(n: &mut Nats) {
     n.n("nResetDisplayListCanvas", |_, a| { *cv(a.j(0)) = Cv::recorder(a.i(4), a.i(5)); Ok(0) });
     n.n("nGetMaximumTextureWidth", |_, _| Ok(4096));
     n.n("nGetMaximumTextureHeight", |_, _| Ok(4096));
-    n.n("nFinishRecording", |_, a| { let mut v = cv(a.j(0)).rec.replace(vec![]).unwrap_or_default(); v.shrink_to_fit(); Ok(crate::handle(v)) });
+    // API 32 passes the target node directly. Transfer the command vector in place.
+    n.n("nFinishRecording(JJ)V", |vm, a| {
+        let mut ops = cv(a.j(0)).rec.replace(vec![]).unwrap_or_default();
+        ops.shrink_to_fit();
+        let mut target = node(a.j(2)).borrow_mut();
+        target.valid = true;
+        crate::gfx::damage::replaced(&mut target, Rc::new(ops), vm.ext.fw.screen.round);
+        Ok(0)
+    });
+    n.n("nFinishRecording(J)J", |_, a| { let mut v = cv(a.j(0)).rec.replace(vec![]).unwrap_or_default(); v.shrink_to_fit(); Ok(crate::handle(v)) });
+    n.n("nEnableZ", |_, a| { cv(a.j(0)).emit(Op::Barrier(a.z(2))); Ok(0) });
     n.n("nInsertReorderBarrier", |_, a| { cv(a.j(0)).emit(Op::Barrier(a.z(2))); Ok(0) });
     n.n("nDrawRenderNode", |_, a| { cv(a.j(0)).emit(Op::Node(node(a.j(2)).clone())); Ok(0) });
     n.n("nDrawTextureLayer", |_, a| { if let Some(t) = super::anim::vr::<Rc<RefCell<Tex>>>(a.j(2)) { cv(a.j(0)).emit(Op::Tex(t.clone())); } Ok(0) });
@@ -917,10 +932,17 @@ pub fn register(n: &mut Nats) {
 
     // ---- RenderNode ----
     n.class("Landroid/graphics/RenderNode;");
+    n.n("nClearStretch", |_, _| Ok(0));
     fn nd(a: A) -> std::cell::RefMut<'static, Node> { node(a.j(0)).borrow_mut() }
     n.n("nCreate", |_, _| Ok(crate::handle(Rc::new(RefCell::new(Node::new(""))))));
     n.n("nGetNativeFinalizer", |_, _| Ok(crate::finalizer::<Rc<RefCell<Node>>>()));
     n.n("nGetUniqueId", |_, a| Ok(nd(a).id));
+    n.n("nDiscardDisplayList", |vm, a| {
+        let mut n = nd(a);
+        n.valid = false;
+        crate::gfx::damage::replaced(&mut n, Rc::new(Vec::new()), vm.ext.fw.screen.round);
+        Ok(0)
+    });
     n.n("nSetDisplayList", |vm, a| { let mut n = nd(a); n.valid = a.j(2) != 0; let ops = if n.valid { *unsafe { Box::from_raw(a.j(2) as usize as *mut Vec<Op>) } } else { vec![] }; crate::gfx::damage::replaced(&mut n, Rc::new(ops), vm.ext.fw.screen.round); Ok(0) });
     n.n("nIsValid", |_, a| Ok(nd(a).valid as u64));
     for s in ["nOutput", "nRequestPositionUpdates", "nSetProjectBackwards", "nSetProjectionReceiver", "nSetUsageHint"] { n.n(s, |_, _| Ok(0)); }

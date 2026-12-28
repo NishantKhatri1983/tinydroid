@@ -631,7 +631,11 @@ pub fn register(n: &mut Nats) {
     for s in ["startZygoteNoThreadCreation", "stopZygoteNoThreadCreation", "nativePreFork", "nativePostZygoteFork", "nativePostForkChild"] { n.n(s, |_, _| Ok(0)); }
 
     // ---- references ----
+    n.class("Ldalvik/system/BaseDexClassLoader;");
+    // TinyDroid does not produce dexopt artifacts to report to ART.
+    n.n("computeClassLoaderContextsNative", |vm, _| Ok(vm.arr_strs(&[]) as u64));
     n.class("Ljava/lang/ref/Reference;");
+    n.l("refersTo0", |vm, a| Ok((vm.heap.r32(a.r(0), vm.heap.referent_off) == a.r(1)) as u64));
     n.l("getReferent", |vm, a| Ok(vm.heap.r32(a.r(0), vm.heap.referent_off) as u64));
     n.l("get", |vm, a| Ok(vm.heap.r32(a.r(0), vm.heap.referent_off) as u64));
     n.n("clearReferent", |vm, a| { vm.heap.w32(a.r(0), vm.heap.referent_off, 0); Ok(0) });

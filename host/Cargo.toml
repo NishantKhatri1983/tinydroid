@@ -18,3 +18,6 @@ libc = "0.2"
 # win/heap.rs looks into its blocks, so this has to be the very version that was checked
 [target.'cfg(windows)'.dependencies]
 dlmalloc = "=0.2.13"
+
+[dev-dependencies]
+png = "0.18"

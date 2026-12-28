@@ -22,14 +22,16 @@ pub struct Data { first: &'static [u8], world: Option<&'static [u8]> }
 /// ICU's first data file
 pub fn icu(vm: &mut Vm) -> Option<&'static [u8]> {
     thread_local! { static DAT: std::cell::Cell<Option<&'static [u8]>> = const { std::cell::Cell::new(None) }; }
-    if DAT.get().is_none() { DAT.set(vm.ext.files.map_file("/apex/com.android.i18n/etc/icu/icudt66l.dat")); }
+    if DAT.get().is_none() { DAT.set(vm.ext.files.map_file("/apex/com.android.i18n/etc/icu/icudt68l.dat")
+        .or_else(|| vm.ext.files.map_file("/apex/com.android.i18n/etc/icu/icudt66l.dat"))); }
     DAT.get()
 }
 /// Both of them
 pub fn data(vm: &mut Vm) -> Option<Data> {
     thread_local! { static WORLD: std::cell::Cell<Option<Option<&'static [u8]>>> = const { std::cell::Cell::new(None) }; }
     let first = icu(vm)?;
-    if WORLD.get().is_none() { WORLD.set(Some(vm.ext.files.map_file("/apex/com.android.i18n/etc/icu/world66l.dat"))); }
+    if WORLD.get().is_none() { WORLD.set(Some(vm.ext.files.map_file("/apex/com.android.i18n/etc/icu/world68l.dat")
+        .or_else(|| vm.ext.files.map_file("/apex/com.android.i18n/etc/icu/world66l.dat")))); }
     Some(Data { first, world: WORLD.get().flatten() })
 }
 impl Data {

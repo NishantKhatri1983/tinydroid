@@ -14,6 +14,9 @@ pub fn register(n: &mut Nats) {
     n.class("Landroid/media/audiopolicy/AudioVolumeGroup;"); n.n("native_list_audio_volume_groups", |_, _| Ok(0));
     // nobody else plays or records anything
     n.class("Landroid/media/AudioSystem;");
+    n.n("native_getMaxChannelCount", |_, _| Ok(8));
+    n.n("native_getMinSampleRate", |_, _| Ok(4000));
+    n.n("native_getMaxSampleRate", |_, _| Ok(192000));
     for s in ["isStreamActiveRemotely", "isSourceActive"] { n.n(s, |_, _| Ok(0)); }
     n.n("listAudioPorts", |vm, a| { let c = vm.boot("Ltinydroid/Small;"); let m = vm.method(c, "ports", "(Ljava/util/ArrayList;[I)I"); Err(Trap::call(m, &[a.r(0), a.r(1)])) });
     n.n("listAudioPatches", |vm, a| { vm.heap.w32(a.r(1), 8, 1); Ok(0) });

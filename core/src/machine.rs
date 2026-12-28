@@ -325,9 +325,24 @@ impl Machine {
         let locale = locales.split(',').next().unwrap_or("");
         let region = crate::natives::world::Tag::parse(locale).region;
         let zone = crate::zone::name(&mut vm, &c.tz, &region);
+        // A property by itself cannot upgrade a framework. Check the boot class path too.
+        if vm.indexes.is_empty() {
+            let boot = vm.boot_dexes.clone();
+            crate::loader::index(&mut vm, &boot);
+        }
+        let marker = b"Landroid/app/GameManager;";
+        let s = vm.indexes[0].find(&vm.dexes, marker, crate::dex::hash_bytes(marker)).is_some();
+        let (sdk, release) = if s {
+            let prop = vm.ext.files.slurp("/system/build.prop").unwrap_or_default();
+            if !prop.split(|&b| b == b'\n').any(|l| l.trim_ascii() == b"ro.build.version.sdk=32") {
+                return Err("Android S framework requires matching API 32 build properties".into());
+            }
+            ("32", "12")
+        } else { ("30", "11") };
+        let fingerprint = format!("tinydroid/tinydroid/tinydroid:{release}/TINYDROID/1:user/release-keys");
         for (k, v) in [
-            ("ro.build.version.sdk", "30"), ("ro.build.version.release", "11"), ("ro.build.version.release_or_codename", "11"), ("ro.build.version.codename", "REL"), ("ro.build.version.all_codenames", "REL"), ("ro.build.version.incremental", "1"), ("ro.build.version.security_patch", "2021-10-01"), ("ro.build.version.preview_sdk", "0"), ("ro.build.version.min_supported_target_sdk", "23"),
-            ("ro.product.first_api_level", "30"), ("ro.build.id", "TINYDROID"), ("ro.build.display.id", "Tinydroid"), ("ro.build.type", "user"), ("ro.build.tags", "release-keys"), ("ro.build.user", "tinydroid"), ("ro.build.host", "tinydroid"), ("ro.build.date.utc", "1633046400"), ("ro.build.fingerprint", "tinydroid/tinydroid/tinydroid:11/TINYDROID/1:user/release-keys"),
+            ("ro.build.version.sdk", sdk), ("ro.build.version.release", release), ("ro.build.version.release_or_codename", release), ("ro.build.version.codename", "REL"), ("ro.build.version.all_codenames", "REL"), ("ro.build.version.incremental", "1"), ("ro.build.version.security_patch", "2021-10-01"), ("ro.build.version.preview_sdk", "0"), ("ro.build.version.min_supported_target_sdk", "23"),
+            ("ro.product.first_api_level", sdk), ("ro.build.id", "TINYDROID"), ("ro.build.display.id", "Tinydroid"), ("ro.build.type", "user"), ("ro.build.tags", "release-keys"), ("ro.build.user", "tinydroid"), ("ro.build.host", "tinydroid"), ("ro.build.date.utc", "1633046400"), ("ro.build.fingerprint", &fingerprint),
             ("ro.product.brand", "Tinydroid"), ("ro.product.manufacturer", "Tinydroid"), ("ro.product.model", "Tinydroid"), ("ro.product.name", "tinydroid"), ("ro.product.device", "tinydroid"), ("ro.product.board", "tinydroid"), ("ro.board.platform", "tinydroid"), ("ro.hardware", "tinydroid"), ("ro.bootloader", "none"), ("ro.serialno", "unknown"),
             ("tinydroid.net", if c.net { "true" } else { "false" }), ("ro.product.cpu.abi", "arm64-v8a"), ("ro.product.cpu.abilist", "arm64-v8a"), ("ro.product.cpu.abilist64", "arm64-v8a"), ("ro.product.cpu.abilist32", ""), ("ro.config.low_ram", "true"), ("ro.debuggable", "0"), ("ro.secure", "1"), ("ro.opengles.version", "196608"), ("ro.zygote", "none"),
             /* what an installer writes goes straight into the file */ ("fw.revocable_fd", "true"), ("dalvik.vm.heapsize", "64m"), ("dalvik.vm.heapgrowthlimit", "64m"), ("persist.sys.timezone", &zone), ("persist.sys.locale", locale), ("tinydroid.locales", &locales), ("tinydroid.hours", match c.hours { Some(true) => "24", Some(false) => "12", None => "" }), ("ro.product.locale", locale), ("sys.boot_completed", "1"), ("dev.bootcomplete", "1"), ("init.svc.bootanim", "stopped"), ("debug.force_rtl", "false"), ("persist.debug.new_insets", "2"), ("persist.sys.strictmode.disable", "true"), ("debug.hwui.render_dirty_regions", "true"),

@@ -773,7 +773,40 @@ pub fn register(n: &mut Nats) {
     n.n("nativeDestroy", |_, _| Ok(0));
     n.n("nativeKill", |_, _| Ok(0));
 
+    // BLAST producer and compositor share the same surface. Avoid a second frame buffer.
+    n.class("Landroid/graphics/BLASTBufferQueue;");
+    type Queue = RefCell<Option<SurfRc>>;
+    fn blast(h: i64) -> &'static Queue { unsafe { &*(h as usize as *const Queue) } }
+    n.n("nativeCreate", |_, _| Ok(crate::handle(Queue::new(None))));
+    n.n("nativeCreateAndUpdate", |_, a| Ok(crate::handle(Queue::new(Some(sf(a.j(1)).clone())))));
+    n.n("nativeGetSurface", |vm, a| {
+        let Some(surface) = blast(a.j(0)).borrow().clone() else { return Ok(0) };
+        let h = crate::handle(surface);
+        let c = vm.boot("Landroid/view/Surface;");
+        super::os::mk(vm, c, "(J)V", &[h as u32, (h >> 32) as u32])
+    });
+    n.n("nativeGetLastAcquiredFrameNum", |_, a| Ok(blast(a.j(0)).borrow().as_ref().map_or(0, |s| s.borrow().frames)));
+    n.n("nativeUpdate", |_, a| {
+        let surface = sf(a.j(2));
+        blast(a.j(0)).replace(Some(surface.clone()));
+        let mut s = surface.borrow_mut();
+        s.w = a.j(4) as i32;
+        s.h = a.j(6) as i32;
+        Ok(0)
+    });
+    // Transactions already update the shared surface synchronously.
+    n.n("nativeMergeWithNextTransaction", |_, _| Ok(0));
+    n.n("nativeSetNextTransaction", |_, _| Ok(0));
+    n.n("nativeDestroy", |_, a| { crate::free::<Queue>(a.j(0)); Ok(0) });
     n.class("Landroid/view/SurfaceControl;");
+    n.n("nativeUpdateDefaultBufferSize", |_, a| {
+        let mut surface = sf(a.j(0)).borrow_mut();
+        surface.w = a.i(2);
+        surface.h = a.i(3);
+        Ok(0)
+    });
+    n.n("nativeSetTransformHint", |_, _| Ok(0));
+    n.n("nativeGetTransformHint", |_, _| Ok(0));
     n.n("nativeCreate", |vm, a| {
         // session, name, w, h, format, flags, parent, metadata
         let name = vm.str_get(a.r(1));
@@ -790,6 +823,7 @@ pub fn register(n: &mut Nats) {
     n.n("nativeRelease", |vm, a| { let s = unsafe { *Box::from_raw(a.j(0) as usize as *mut SurfRc) }; drop(s); rt_schedule(vm); Ok(0) });
     n.n("nativeDisconnect", |_, _| Ok(0));
     n.n("nativeGetHandle", |_, a| Ok(sf(a.j(0)).borrow().id));
+    n.n("nativeClearTransaction", |_, _| Ok(0));
     n.n("nativeCreateTransaction", |_, _| Ok(crate::handle(0u8)));
     n.n("nativeGetNativeTransactionFinalizer", |_, _| Ok(crate::finalizer::<u8>()));
     n.n("nativeApplyTransaction", |vm, _| { rt_schedule(vm); Ok(0) });
@@ -820,6 +854,13 @@ pub fn register(n: &mut Nats) {
 
     n.class("Landroid/view/Surface;");
     n.n("nativeCreateFromSurfaceControl", |_, a| Ok(crate::handle(sf(a.j(0)).clone())));
+    n.n("nativeGetFromBlastBufferQueue", |_, a| {
+        if a.j(2) == 0 { return Ok(0); }
+        let queue = blast(a.j(2)).borrow();
+        let Some(surface) = queue.as_ref() else { return Ok(0) };
+        if a.j(0) != 0 && Rc::ptr_eq(sf(a.j(0)), surface) { return Ok(a.j(0) as u64); }
+        Ok(crate::handle(surface.clone()))
+    });
     n.n("nativeGetFromSurfaceControl", |_, a| { let s = sf(a.j(2)); if a.j(0) != 0 && Rc::ptr_eq(sf(a.j(0)), s) { return Ok(a.j(0) as u64); } Ok(crate::handle(s.clone())) });
     n.n("nativeCreateFromSurfaceTexture", |vm, a| { let h = native_of(vm, a.r(0), "mSurfaceTexture"); if h == 0 { return Err(Trap::New("Ljava/lang/IllegalArgumentException;", "SurfaceTexture has already been released".into())); } Ok(crate::handle(sf(h).clone())) });
     n.n("nativeRelease", |vm, a| { if a.j(0) == 0 { return Ok(0); } { let mut s = sf(a.j(0)).borrow_mut(); if let Some(i) = s.held.iter().position(|h| *h == a.j(0)) { s.held.swap_remove(i); return Ok(0); } } let_go(vm, a.j(0)); Ok(0) });
@@ -880,7 +921,16 @@ pub fn register(n: &mut Nats) {
 
     n.class("Landroid/graphics/HardwareRenderer;");
     n.n("nCreateRootRenderNode", |_, _| { let mut n = Node::new("root"); n.clip = false; Ok(crate::handle(Rc::new(RefCell::new(n)))) });
-    n.n("nCreateProxy", |_, a| Ok(crate::handle(Proxy { root: node(a.j(2)).clone(), surf: None, stopped: false, opaque: !a.z(0), cb: 0, done: 0, frame: 0, seen: vec![] })));
+    fn proxy(a: A, root: usize) -> NRes {
+        Ok(crate::handle(Proxy { root: node(a.j(root)).clone(), surf: None, stopped: false, opaque: !a.z(0), cb: 0, done: 0, frame: 0, seen: vec![] }))
+    }
+    n.n("nCreateProxy(ZZJ)J", |_, a| proxy(a, 2));
+    n.n("nCreateProxy(ZJ)J", |_, a| proxy(a, 1));
+    // The software renderer already gets its display and memory budget from the host.
+    n.n("nInitDisplayInfo", |_, _| Ok(0));
+    n.n("isWebViewOverlaysEnabled", |_, _| Ok(0));
+    n.n("nSetSurfaceControl", |_, _| Ok(0));
+    n.n("nSetIsHighEndGfx", |_, _| Ok(0));
     n.n("nDeleteProxy", |vm, a| { let p = *unsafe { Box::from_raw(px(a.j(0))) }; unref_root(&p); vm.drop_global(p.cb); vm.drop_global(p.done); rt_schedule(vm); Ok(0) });
     n.n("nSetSurface", |vm, a| { let p = px(a.j(0)); unref_root(p); let h = native_of(vm, a.r(2), "mNativeObject"); p.surf = if h == 0 { None } else { Some(sf(h).clone()) }; Ok(0) });
     n.n("nSetOpaque", |_, a| { px(a.j(0)).opaque = a.z(2); Ok(0) });
@@ -940,7 +990,14 @@ pub fn register(n: &mut Nats) {
         let (c, d, f) = (std::mem::take(&mut p.cb), std::mem::take(&mut p.done), p.frame);
         let l = vm.ext.fw.main_looper as usize;
         if c != 0 { vm.ext.fw.loopers[l].cbs.push_back(Cb::Call(c, "Landroid/graphics/HardwareRenderer$FrameDrawingCallback;", "onFrameDraw(J)V", vec![f as u32, (f >> 32) as u32])); }
-        if d != 0 { vm.ext.fw.loopers[l].cbs.push_back(Cb::Call(d, "Landroid/graphics/HardwareRenderer$FrameCompleteCallback;", "onFrameComplete(J)V", vec![f as u32, (f >> 32) as u32])); }
+        if d != 0 {
+            let class = "Landroid/graphics/HardwareRenderer$FrameCompleteCallback;";
+            let receiver = vm.boot(class);
+            let (method, args) = if vm.try_method(receiver, "onFrameComplete", "()V").is_some() {
+                ("onFrameComplete()V", vec![])
+            } else { ("onFrameComplete(J)V", vec![f as u32, (f >> 32) as u32]) };
+            vm.ext.fw.loopers[l].cbs.push_back(Cb::Call(d, class, method, args));
+        }
         if c | d != 0 { wake_looper(vm, l as u32); }
         Ok(0)
     });

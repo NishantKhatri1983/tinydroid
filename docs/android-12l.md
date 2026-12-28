@@ -1,0 +1,41 @@
+# Android 12L on TinyDroid
+
+This experimental branch adds an API 32 image alongside the upstream API 30 image. Use a fresh storage directory for each. Keep the device offline for tests. This is an early compatibility build with older native libraries and no security update guarantee.
+
+## What runs
+
+The VM loads the Android 12L boot classes and framework resources from Google's AOSP ATD revision 1 image. DEX and resources are architecture independent. The original TinyDroid distribution supplies the ARM64 linker and most native libraries. Use the ARM64 ATD archive for the API 32 ICU shared libraries required by native apps. The optional x86_64 archive only provides the architecture-independent parts. The Conscrypt bytecode comes from API 30 to match its JNI library. The build never copies x86 native code into the guest.
+
+The Rust host handles frame scheduling, display lists, shared graphics surfaces, input channels, font access, time zones and runtime properties. The Java service adapter still implements Android framework interfaces. The unmodified Java build remains available for API 30. The adapter patch applies only to a temporary copy during image generation.
+
+## Local build
+
+Use Python 3.11+, Git, a JDK with support for compiling Java 8, Android SDK build tools 36, platform 34 for supplementary public Java types, and Rust. Install `dissect.extfs==3.15` in a local Python environment. Obtain the following AOSP ATD SDK packages through the Android SDK under the applicable SDK terms. Keep the original archives for the builder.
+
+- `system-images;android-32;aosp_atd;arm64-v8a` revision 1 under the separate ARM SDK terms for local development and debugging
+- `system-images;android-30;aosp_atd;x86_64` revision 2
+
+Start from a complete TinyDroid 0.11.1 image directory. The builder verifies both archive digests against the SDK repository metadata and requires a new destination. Run from the checkout root. The example uses PowerShell.
+
+```powershell
+python tools/dev/api32.py ../arm64-v8a-32_r01.zip ../x86_64-30_r02.zip ../runtime/tinydroid-windows/image "$env:ANDROID_HOME/build-tools/36.0.0/lib/d8.jar" "$env:ANDROID_HOME/platforms/android-34/android.jar" ../image-12l
+cargo build --release --locked --no-default-features -p tinydroid
+$env:TINYDROID_SYS = (Resolve-Path ../image-12l).Path
+cargo test --profile quick --locked -p tinydroid --test framework -- --ignored
+.\target\release\tinydroid.exe --sys ../image-12l --data ../storage-12l --offline --no-adb
+```
+
+Use the Windows GNU target with the flags in the repository's Cargo configuration. To test Android 11, set `TINYDROID_SYS` to the original image and repeat the test. The test checks both the activity log and actual pixels below the status bar. It runs one instance at a time.
+
+## Windows playback
+
+Set `TINYDROID_FULLSCREEN=1` to start in full screen or `0` for a window. F11 and Alt+Enter toggle the current window. Set `TINYDROID_AUDIO=0` to disable output to the Windows audio device for this launch. Unset variables preserve upstream defaults. For silent audio verification run headless with `--script "wav capture.wav; wait 4000; wav"`. This writes the stereo mix at 48 kHz to disk without opening a playback device.
+
+In a local test the five unchanged MX Quiet v6 splits installed together. A file VIEW intent opened the player, decoded H.264 frames advanced, and an AAC test tone produced nonzero PCM. No APKs, videos, SDK archives or generated images are included here.
+
+## Limits
+
+- The ARM64 userspace, ICU transliteration supplement and some service implementations are inherited from Android 11. API 32 Keystore2, the game service, complete platform permission metadata, and asynchronous graphics transaction callbacks are incomplete. Keep private accounts and sensitive data out of this build.
+- Google Mobile Services are separate from AOSP. Google Play sign-in for existing games requires a supported environment and the game's registered client. A browser login cannot supply a Play Games session for a different application. See [Google's service prerequisites](https://developers.google.com/android/guides/setup) and [GMS licensing](https://www.android.com/gms/).
+- An installed package and a drawn activity do not establish playback or login. Test the relevant feature inside each app.
+- This repository contains source changes only. Keep generated images, APKs, caches, logs and their license notices local. Review [distribution requirements](building.md#licences) before distributing binaries.

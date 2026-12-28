@@ -76,4 +76,4 @@ def main():
         with z.open('arm64-v8a/NOTICE.txt') as i, open(tmp + '/x/NOTICE.txt', 'wb') as o: shutil.copyfileobj(i, o)
         os.rename(tmp + '/x', out)
     finally: subprocess.run(['chmod', '-R', 'u+w', tmp]); shutil.rmtree(tmp, ignore_errors=True)
-main()
+if __name__ == "__main__": main()

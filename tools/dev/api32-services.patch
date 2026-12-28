@@ -1,0 +1,463 @@
+diff --git a/java/tinydroid/Adb.java b/java/tinydroid/Adb.java
+index 7a178b9..998f12e 100644
+--- a/java/tinydroid/Adb.java
++++ b/java/tinydroid/Adb.java
+@@ -420,7 +420,7 @@ final class Adb {
+             case "package": case "packages": {
+                 List<Apps.App> l = known();
+                 l.sort((x, y) -> x.pkg.compareTo(y.pkg));
+-                if (!f.contains("-3") && !f.contains("-d") && "android".contains(filter)) o.append("package:").append(f.contains("-f") ? "/system/framework/framework-res.apk=" : "").append("android").append(f.contains("--show-versioncode") ? " versionCode:30" : "").append(f.contains("-U") ? " uid:1000" : "").append('\n');
++                if (!f.contains("-3") && !f.contains("-d") && "android".contains(filter)) o.append("package:").append(f.contains("-f") ? "/system/framework/framework-res.apk=" : "").append("android").append(f.contains("--show-versioncode") ? " versionCode:" + android.os.Build.VERSION.SDK_INT : "").append(f.contains("-U") ? " uid:1000" : "").append('\n');
+                 if (!f.contains("-d")) for (Apps.App a : l) {
+                     if (f.contains("-3") && a.system || f.contains("-s") && !a.system || !a.pkg.contains(filter)) continue;
+                     o.append("package:").append(f.contains("-f") ? Bundles.base(a.file) + "=" : "").append(a.pkg).append(f.contains("--show-versioncode") ? " versionCode:" + a.code : "").append(f.contains("-U") ? " uid:" + Pm.UID : "").append(f.contains("-i") ? "  installer=" + Apps.from(a) : "").append('\n');
+@@ -518,7 +518,7 @@ final class Adb {
+                     android.view.WindowManagerGlobal g = android.view.WindowManagerGlobal.getInstance();
+                     String no = Sys.robot();
+                     if (no != null) w.println("  Views: " + no);
+-                    else for (String x : g.getViewRootNames()) { android.view.View v = g.getRootView(x); if (v == null) continue; w.println("  WINDOW " + x); v.getViewRootImpl().dump("    ", null, w, null); }
++                    else for (String x : g.getViewRootNames()) { android.view.View v = g.getRootView(x); if (v == null) continue; w.println("  WINDOW " + x); v.getViewRootImpl().dump("    ", w); }
+                     w.flush();
+                     o.append("TASK ").append(Pm.get().app.packageName).append(" id=1\n  ACTIVITY ").append(cur).append(" pid=4321\n").append(b);
+                     return 0;
+diff --git a/java/tinydroid/Am.java b/java/tinydroid/Am.java
+index ff84e69..5b381c8 100644
+--- a/java/tinydroid/Am.java
++++ b/java/tinydroid/Am.java
+@@ -44,7 +44,7 @@ public abstract class Am extends IActivityManager.Stub {
+             core.putString("time_12_24", Boot.hours());
+             core.putInt("debug_view_attributes", 0);
+             t.bindApplication(ai.processName, ai, ProviderInfoList.fromList(pm.providers()), test == null ? null : test.name, null, test == null ? null : test.args, test, test == null ? null : Sys.implement(Probe.Hand.class), 0, false, false, false, false,
+-                new Configuration(Boot.config()), compat(), null, core, "unknown", null, null, new long[0]);
++                new Configuration(Boot.config()), compat(), null, core, "unknown", null, null, new long[0], null);
+         } catch (RemoteException e) { throw new RuntimeException(e); }
+         Boot.clock();
+         Setelan.moved();
+diff --git a/java/tinydroid/Atm.java b/java/tinydroid/Atm.java
+index 5a85142..9c1bd44 100644
+--- a/java/tinydroid/Atm.java
++++ b/java/tinydroid/Atm.java
+@@ -534,7 +534,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
+         if (t.state == NEW) {
+             t.cfg = Boot.config();
+             Boot.beside(t.info.applicationInfo);
+-            x.addCallback(LaunchActivityItem.obtain(new Intent(t.intent), System.identityHashCode(t), t.info, new Configuration(Boot.config()), new Configuration(Boot.config()), Am.compat(), t.info.packageName, null, Am.PROC_TOP, t.icicle, null, t.results, null, true, null, t.token, null));
++            x.addCallback(LaunchActivityItem.obtain(new Intent(t.intent), System.identityHashCode(t), t.info, new Configuration(Boot.config()), new Configuration(Boot.config()), Am.compat(), t.info.packageName, null, Am.PROC_TOP, t.icicle, null, t.results, null, null, true, null, t.token, null, null, null, false));
+             t.results = null;
+         } else {
+             stay = t.cfg != Boot.config() && !adapt(t, x);
+@@ -573,6 +573,25 @@ public abstract class Atm extends IActivityTaskManager.Stub {
+         send(x);
+     }
+
++    private Client client;
++    public android.app.IActivityClientController getActivityClientController() {
++        if (client == null) client = Sys.implement(Client.class);
++        return client;
++    }
++    public abstract static class Client extends android.app.IActivityClientController.Stub {
++        public int getDisplayId(IBinder t) { return 0; }
++        public void activityPaused(IBinder t) { Atm.get().activityPaused(t); }
++        public void activityResumed(IBinder t, boolean splash) { Atm.get().activityResumed(t); }
++        public void activityIdle(IBinder t, Configuration c, boolean s) { Atm.get().activityIdle(t, c, s); }
++        public void activityStopped(IBinder t, Bundle b, PersistableBundle p, CharSequence d) { Atm.get().activityStopped(t, b, p, d); }
++        public void activityDestroyed(IBinder t) { Atm.get().activityDestroyed(t); }
++        public boolean finishActivity(IBinder t, int code, Intent i, int task) { return Atm.get().finishActivity(t, code, i, task); }
++        public boolean finishActivityAffinity(IBinder t) { return Atm.get().finishActivityAffinity(t); }
++        public int getTaskForActivity(IBinder t, boolean root) { return Atm.get().getTaskForActivity(t, root); }
++        public boolean isTopOfTask(IBinder t) { return Atm.get().isTopOfTask(t); }
++        public void setRequestedOrientation(IBinder t, int o) { Atm.get().setRequestedOrientation(t, o); }
++        public int getRequestedOrientation(IBinder t) { return Atm.get().getRequestedOrientation(t); }
++    }
+     public synchronized void activityPaused(IBinder t) {
+         Act a = of(t);
+         if (a == null) return;
+@@ -600,7 +619,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
+             b.cfg = Boot.config();
+             Boot.beside(b.info.applicationInfo);
+             ClientTransaction x = tx(b);
+-            x.addCallback(LaunchActivityItem.obtain(new Intent(b.intent), System.identityHashCode(b), b.info, new Configuration(Boot.config()), new Configuration(Boot.config()), Am.compat(), b.info.packageName, null, Am.PROC_TOP, b.icicle, null, b.results, null, true, null, b.token, null));
++            x.addCallback(LaunchActivityItem.obtain(new Intent(b.intent), System.identityHashCode(b), b.info, new Configuration(Boot.config()), new Configuration(Boot.config()), Am.compat(), b.info.packageName, null, Am.PROC_TOP, b.icicle, null, b.results, null, null, true, null, b.token, null, null, null, false));
+             b.results = null;
+             x.setLifecycleStateRequest(PauseActivityItem.obtain());
+             b.visible = true; b.back = false; b.state = PAUSED;
+diff --git a/java/tinydroid/Boot.java b/java/tinydroid/Boot.java
+index 1e64c36..50474f3 100644
+--- a/java/tinydroid/Boot.java
++++ b/java/tinydroid/Boot.java
+@@ -51,6 +51,16 @@ public final class Boot {
+         file = arg.isEmpty() ? "/system/app/home.apk" : arg;
+         // an archive is unpacked while the home screen is there, then the app opens
+         if (Bundles.named(file)) { Bundles.wanted = file; file = "/system/app/home.apk"; intent = ""; }
++        // PackageParser on 12L asks the current Application for the split permission list.
++        java.lang.reflect.Constructor<ActivityThread> k = ActivityThread.class.getDeclaredConstructor();
++        k.setAccessible(true);
++        thread = k.newInstance();
++        java.lang.reflect.Field current = ActivityThread.class.getDeclaredField("sCurrentActivityThread");
++        current.setAccessible(true);
++        current.set(null, thread);
++        java.lang.reflect.Field initial = ActivityThread.class.getDeclaredField("mInitialApplication");
++        initial.setAccessible(true);
++        initial.set(thread, android.app.Instrumentation.newApplication(android.app.Application.class, thread.getSystemContext()));
+         String why = Apps.arrive(file);
+         if (why != null) { Sys.host("toast 6000 " + why); file = "/system/app/home.apk"; intent = ""; }
+         Setelan.start();
+@@ -59,9 +69,7 @@ public final class Boot {
+         Setelan.begin();
+         Am.get();
+         Wm.get().bars();
+-        java.lang.reflect.Constructor<ActivityThread> k = ActivityThread.class.getDeclaredConstructor();
+-        k.setAccessible(true);
+-        thread = k.newInstance();
++        initial.set(thread, null);
+         java.lang.reflect.Method m = ActivityThread.class.getDeclaredMethod("attach", boolean.class, long.class);
+         m.setAccessible(true);
+         m.invoke(thread, false, 0L);
+diff --git a/java/tinydroid/Jobs.java b/java/tinydroid/Jobs.java
+index aee2b26..61bd5f4 100644
+--- a/java/tinydroid/Jobs.java
++++ b/java/tinydroid/Jobs.java
+@@ -68,7 +68,7 @@ public abstract class Jobs extends IJobScheduler.Stub {
+             JobInfo i = j.i;
+             android.net.Uri[] uris = null; String[] auths = null;
+             synchronized (j.seen) { if (!j.seen.isEmpty()) { uris = j.seen.toArray(new android.net.Uri[0]); java.util.LinkedHashSet<String> a = new java.util.LinkedHashSet<>(); for (android.net.Uri u : uris) a.add(u.getAuthority()); auths = a.toArray(new String[0]); j.seen.clear(); } }
+-            p = new JobParameters(back, i.getId(), i.getExtras(), i.getTransientExtras(), i.getClipData(), i.getClipGrantFlags(), !i.isPeriodic() && now() >= j.until, uris, auths, null);
++            p = new JobParameters(back, i.getId(), i.getExtras(), i.getTransientExtras(), i.getClipData(), i.getClipGrantFlags(), !i.isPeriodic() && now() >= j.until, false, uris, auths, null);
+             try { s.startJob(p); } catch (RemoteException e) { h.post(() -> end(this, true)); }
+         }
+     }
+diff --git a/java/tinydroid/Misc.java b/java/tinydroid/Misc.java
+index 48de8f7..775c680 100644
+--- a/java/tinydroid/Misc.java
++++ b/java/tinydroid/Misc.java
+@@ -199,9 +199,9 @@ public final class Misc {
+             // an input method that works on something for another field has to forget it
+             if (a != null && half) { half = false; Sys.host("typing 1"); }
+             if (a != null) { ic = x; ei = a; field = x != null && a.inputType != 0 && (f & 2) != 0; shown &= x != null && a.inputType != 0; typing(); }
+-            if (c != null && client != c.asBinder()) { client = c.asBinder(); try { c.setActive(true, false); } catch (RemoteException e) { } }
++            if (c != null && client != c.asBinder()) { client = c.asBinder(); try { c.setActive(true, false, false); } catch (RemoteException e) { } }
+             if (a == null || a.inputType == 0) Sys.host("ime 0");
+-            return new InputBindResult(InputBindResult.ResultCode.SUCCESS_WAITING_IME_SESSION, null, null, "tinydroid/.Ime", 1, null);
++            return new InputBindResult(InputBindResult.ResultCode.SUCCESS_WAITING_IME_SESSION, null, null, "tinydroid/.Ime", 1, false);
+         }
+         public boolean showSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { Sys.host("ime 1"); shown = true; typing(); if (r != null) r.send(2, null); return true; }
+         public boolean hideSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { Sys.host("ime 0"); shown = false; typing(); if (r != null) r.send(3, null); return true; }
+@@ -222,7 +222,7 @@ public final class Misc {
+         public StorageVolume[] getVolumeList(int uid, String pkg, int flags) {
+             File f = new File("/storage/emulated/0");
+             f.mkdirs();
+-            return new StorageVolume[] { new StorageVolume("emulated;0", f, f, tr("Internal shared storage"), true, false, true, false, 0L, UserHandle.of(0), null, Environment.MEDIA_MOUNTED) };
++            return new StorageVolume[] { new StorageVolume("emulated;0", f, f, tr("Internal shared storage"), true, false, true, false, 0L, UserHandle.of(0), android.os.storage.StorageManager.UUID_DEFAULT, null, Environment.MEDIA_MOUNTED) };
+         }
+         public VolumeInfo[] getVolumes(int flags) {
+             VolumeInfo v = new VolumeInfo(VolumeInfo.ID_EMULATED_INTERNAL + ";0", VolumeInfo.TYPE_EMULATED, null, null), p = new VolumeInfo(VolumeInfo.ID_PRIVATE_INTERNAL, VolumeInfo.TYPE_PRIVATE, null, null);
+@@ -267,6 +267,9 @@ public final class Misc {
+         public ParceledListSlice getUriPermissions(String pkg, boolean in, boolean kept) { ArrayList<UriPermission> l = new ArrayList<>(); if (in) for (String s : read()) { String[] w = s.split(" ", 3); l.add(new UriPermission(Uri.parse(w[2]), Integer.parseInt(w[0]), Long.parseLong(w[1]))); } return new ParceledListSlice<>(l); }
+     }
+     public abstract static class Perm extends android.permission.IPermissionManager.Stub {
++        public java.util.List<android.content.pm.permission.SplitPermissionInfoParcelable> getSplitPermissions() {
++            return java.util.Collections.emptyList();
++        }
+         public int checkPermission(String p, String pkg, int u) { return Pm.get().perm(p, pkg); }
+         public boolean shouldShowRequestPermissionRationale(String p, String pkg, int user) { return Pm.get().app != null && pkg.equals(Pm.get().app.packageName) && Ask.explain(p); }
+         public int checkUidPermission(String p, int uid) { return Pm.get().checkUidPermission(p, uid); }
+diff --git a/java/tinydroid/Ops.java b/java/tinydroid/Ops.java
+index 0a50fbc..9b28bb3 100644
+--- a/java/tinydroid/Ops.java
++++ b/java/tinydroid/Ops.java
+@@ -84,10 +84,10 @@ public abstract class Ops extends IAppOpsService.Stub {
+     public int checkOperation(int op, int uid, String p) { int m = uid(p) >= 0 && uid(p) != uid ? AppOpsManager.MODE_ERRORED : mode(op, p); return m == AppOpsManager.MODE_FOREGROUND ? 0 : m; }
+     public int checkOperationRaw(int op, int uid, String p) { return mode(op, p); }
+     public int checkAudioOperation(int op, int usage, int uid, String p) { return checkOperation(op, uid, p); }
+-    public int noteOperation(int op, int uid, String p, String f, boolean async, String msg, boolean stack) {
++    public android.app.SyncNotedAppOp noteOperation(int op, int uid, String p, String f, boolean async, String msg, boolean stack) {
+         int m = checkOperation(op, uid, p);
+-        tell(IAppOpsNotedCallback.class, op, p, e -> ((IAppOpsNotedCallback) e).opNoted(op, uid, p, m));
+-        return m;
++        tell(IAppOpsNotedCallback.class, op, p, e -> ((IAppOpsNotedCallback) e).opNoted(op, uid, p, f, 1, m));
++        return new android.app.SyncNotedAppOp(m, op, f, p);
+     }
+     public int noteProxyOperation(int op, int uid, String p, String f, int proxy, String by, String byF, boolean async, String msg, boolean stack) { return /* the shell, which comes in the name of the app that runs */ uid < 10000 ? AppOpsManager.MODE_ALLOWED : checkOperation(op, uid, p); }
+     public int startOperation(IBinder t, int op, int uid, String p, String f, boolean ifDefault, boolean async, String msg, boolean stack) {
+@@ -95,14 +95,14 @@ public abstract class Ops extends IAppOpsService.Stub {
+         if (m == 0 || ifDefault && m == AppOpsManager.MODE_DEFAULT) {
+             boolean first;
+             synchronized (this) { first = busy.merge(p + " " + op, 1, Integer::sum) == 1; }
+-            if (first) tell(IAppOpsActiveCallback.class, op, p, e -> ((IAppOpsActiveCallback) e).opActiveChanged(op, uid, p, true));
++            if (first) tell(IAppOpsActiveCallback.class, op, p, e -> ((IAppOpsActiveCallback) e).opActiveChanged(op, uid, p, f, true, 0, -1));
+         }
+         return m;
+     }
+     public void finishOperation(IBinder t, int op, int uid, String p, String f) {
+         boolean last;
+         synchronized (this) { Integer n = busy.get(p + " " + op); if (n == null) return; last = n == 1; if (last) busy.remove(p + " " + op); else busy.put(p + " " + op, n - 1); }
+-        if (last) tell(IAppOpsActiveCallback.class, op, p, e -> ((IAppOpsActiveCallback) e).opActiveChanged(op, uid, p, false));
++        if (last) tell(IAppOpsActiveCallback.class, op, p, e -> ((IAppOpsActiveCallback) e).opActiveChanged(op, uid, p, f, false, 0, -1));
+     }
+     public synchronized boolean isOperationActive(int op, int uid, String p) { return busy.containsKey(p + " " + op); }
+     public int permissionToOpCode(String s) { return AppOpsManager.permissionToOpCode(s); }
+diff --git a/java/tinydroid/Pm.java b/java/tinydroid/Pm.java
+index 740b55b..a590408 100644
+--- a/java/tinydroid/Pm.java
++++ b/java/tinydroid/Pm.java
+@@ -75,7 +75,7 @@ public abstract class Pm extends IPackageManager.Stub {
+         a.flags |= ApplicationInfo.FLAG_INSTALLED;
+         if ((a.targetSdkVersion < 28 || wants(p.usesLibraries) || wants(p.usesOptionalLibraries)) && new File(HTTP_JAR).exists()) {
+             p.usesLibraryFiles = new String[] { HTTP_JAR };
+-            p.usesLibraryInfos = new ArrayList<>(java.util.Arrays.asList(new SharedLibraryInfo(HTTP_JAR, null, null, HTTP, SharedLibraryInfo.VERSION_UNDEFINED, SharedLibraryInfo.TYPE_BUILTIN, new VersionedPackage("android", 0L), null, null)));
++            p.usesLibraryInfos = new ArrayList<>(java.util.Arrays.asList(new SharedLibraryInfo(HTTP_JAR, null, null, HTTP, SharedLibraryInfo.VERSION_UNDEFINED, SharedLibraryInfo.TYPE_BUILTIN, new VersionedPackage("android", 0L), null, null, false)));
+         }
+         a.seInfo = "default";
+         a.initForUser(0);
+@@ -142,7 +142,13 @@ public abstract class Pm extends IPackageManager.Stub {
+         if (p == null && n != null && !"android".equals(n) && sees()) { Apps.App a = Apps.find(n); if (a != null) try { p = new PackageParser().parsePackage(new File(a.file), 0); sign(p, a.file); p.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0); if (p.applicationInfo.processName == null) p.applicationInfo.processName = n; p.applicationInfo.uid = UID + 1; p.applicationInfo.splitSourceDirs = p.applicationInfo.splitPublicSourceDirs = p.splitCodePaths; place(p.applicationInfo, p.baseCodePath); pkgs.put(n, p); } catch (Exception e) { return null; } }
+         if (p == null && "android".equals(n)) {
+             try {
+-                p = new PackageParser().parsePackage(new File("/system/framework/framework-res.apk"), 0);
++                // The legacy parser rejects 12L's own permission flags. Use the running
++                // platform metadata only for the built-in android resource package.
++                p = new PackageParser.Package("android");
++                p.baseCodePath = p.codePath = "/system/framework/framework-res.apk";
++                p.mVersionCode = p.applicationInfo.targetSdkVersion = android.os.Build.VERSION.SDK_INT;
++                p.mVersionName = android.os.Build.VERSION.RELEASE;
++                p.applicationInfo.enabled = true;
+                 p.applicationInfo.uid = 1000;
+                 p.mSigningDetails = new PackageParser.SigningDetails(new Signature[] { new Signature(android.util.Base64.decode(PLATFORM, 0)) }, 3, null, null);
+                 p.applicationInfo.flags |= ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED;
+diff --git a/java/tinydroid/Radio.java b/java/tinydroid/Radio.java
+index f313a39..ac95f06 100644
+--- a/java/tinydroid/Radio.java
++++ b/java/tinydroid/Radio.java
+@@ -159,7 +159,7 @@ final class Radio {
+             p.tetheredClients = new ArrayList<>();
+             p.config = new TetheringConfigurationParcel(); p.config.subId = -1;
+             p.config.tetherableUsbRegexs = p.config.tetherableWifiRegexs = p.config.tetherableBluetoothRegexs = p.config.legacyDhcpRanges = p.config.defaultIPv4DNS = p.config.provisioningApp = none; p.config.preferredUpstreamIfaceTypes = new int[0];
+-            p.states = new TetherStatesParcel(); p.states.availableList = p.states.tetheredList = p.states.localOnlyList = p.states.erroredIfaceList = none; p.states.lastErrorList = new int[0];
++            p.states = new TetherStatesParcel(); p.states.availableList = p.states.tetheredList = p.states.localOnlyList = p.states.erroredIfaceList = new android.net.TetheringInterface[0]; p.states.lastErrorList = new int[0];
+             c.onCallbackStarted(p);
+         }
+         private static void no(IIntResultListener l) throws RemoteException { l.onResult(TetheringManager.TETHER_ERROR_UNSUPPORTED); }
+diff --git a/java/tinydroid/Services.java b/java/tinydroid/Services.java
+index 3ce8df7..e6a10f0 100644
+--- a/java/tinydroid/Services.java
++++ b/java/tinydroid/Services.java
+@@ -76,7 +76,7 @@ public final class Services {
+             case "media_session": return Sys.implement(Stage.Manager.class);
+             case "batteryproperties": return Sys.implement(Misc.Batt.class);
+             case "notification": return Sys.implement(Notes.class);
+-            case "android.security.keystore": return Sys.implement(Keys.class);
++            case "android.security.keystore": return null; // 12L uses Keystore2
+             case "auth": return Sys.implement(Small.Auth.class);
+             case "media_router": return Sys.implement(Small.Routes.class);
+             case "batterystats": return Sys.implement(Extra.Stats.class);
+@@ -94,7 +94,7 @@ public final class Services {
+             case "usagestats": return Sys.implement(Small.Usage.class);
+             case "autofill": return Sys.implement(Small.Fill.class);
+             case "restrictions": return Sys.implement(Small.Rules.class);
+-            case "vibrator": return Sys.implement(Small.Shake.class);
++            case "vibrator_manager": return Sys.implement(Small.Shake.class);
+             case "launcherapps": return Sys.implement(Pm.Starters.class);
+             case "print": return Sys.implement(Paper.Manager.class);
+             case "crossprofileapps": return Sys.implement(Small.Profiles.class);
+diff --git a/java/tinydroid/Settings.java b/java/tinydroid/Settings.java
+index ec24452..4f9d627 100644
+--- a/java/tinydroid/Settings.java
++++ b/java/tinydroid/Settings.java
+@@ -66,6 +66,9 @@ public abstract class Settings extends Binder implements IContentProvider {
+             throw new IllegalArgumentException(android.provider.Settings.System.PRIVATE_SETTINGS.contains(k) ? "You cannot change private secure settings." : "You cannot keep your settings in the secure settings.");
+     }
+     public IBinder asBinder() { return this; }
++    public Bundle call(AttributionSource source, String auth, String method, String key, Bundle extras) {
++        return call(source.getPackageName(), source.getAttributionTag(), auth, method, key, extras);
++    }
+     public Bundle call(String pkg, String feat, String auth, String method, String key, Bundle extras) {
+         Bundle b = new Bundle();
+         int i = method.indexOf('_');
+diff --git a/java/tinydroid/Shortcuts.java b/java/tinydroid/Shortcuts.java
+index ae17d4c..d86ce45 100644
+--- a/java/tinydroid/Shortcuts.java
++++ b/java/tinydroid/Shortcuts.java
+@@ -1,5 +1,6 @@
+ // Some texts follow Android (Apache-2.0), see NOTICE
+ package tinydroid;
++import com.android.internal.infra.AndroidFuture;
+
+ import android.content.*;
+ import android.content.pm.*;
+@@ -24,8 +25,8 @@ public abstract class Shortcuts extends IShortcutService.Stub {
+     private void room(int more) { if (more > MOST) throw new IllegalArgumentException("Max number of dynamic shortcuts exceeded"); }
+
+     // (the lists belong to the app: they are read before the lock is taken)
+-    public boolean setDynamicShortcuts(String pkg, ParceledListSlice l, int user) { List<ShortcutInfo> n = list(l); room(n.size()); synchronized (this) { all.clear(); for (ShortcutInfo s : n) all.put(s.getId(), s); return true; } }
+-    public boolean addDynamicShortcuts(String pkg, ParceledListSlice l, int user) { return add(list(l)); }
++    public AndroidFuture setDynamicShortcuts(String pkg, ParceledListSlice l, int user) { List<ShortcutInfo> n = list(l); room(n.size()); synchronized (this) { all.clear(); for (ShortcutInfo s : n) all.put(s.getId(), s); return AndroidFuture.completedFuture(true); } }
++    public AndroidFuture addDynamicShortcuts(String pkg, ParceledListSlice l, int user) { return AndroidFuture.completedFuture(add(list(l))); }
+     private synchronized boolean add(List<ShortcutInfo> n) {
+         HashSet<String> ids = new HashSet<>(all.keySet());
+         for (ShortcutInfo s : n) ids.add(s.getId());
+@@ -34,26 +35,27 @@ public abstract class Shortcuts extends IShortcutService.Stub {
+         return true;
+     }
+     /** Makes room for itself: the one of the lowest rank goes. */
+-    public synchronized void pushDynamicShortcut(String pkg, ShortcutInfo s, int user) {
++    public synchronized AndroidFuture pushDynamicShortcut(String pkg, ShortcutInfo s, int user) {
+         ShortcutInfo n = kept(s), last = null;
+         if (!all.containsKey(n.getId()) && all.size() >= MOST) { for (ShortcutInfo x : all.values()) if (last == null || x.getRank() >= last.getRank()) last = x; all.remove(last.getId()); }
+         all.put(n.getId(), n);
++        return AndroidFuture.completedFuture(null);
+     }
+-    public boolean updateShortcuts(String pkg, ParceledListSlice l, int user) { return update(new ArrayList<Object>(l.getList())); }
++    public AndroidFuture updateShortcuts(String pkg, ParceledListSlice l, int user) { return AndroidFuture.completedFuture(update(new ArrayList<Object>(l.getList()))); }
+     private synchronized boolean update(List<Object> l) {
+         for (Object o : l) { ShortcutInfo s = (ShortcutInfo) o, old = all.get(s.getId()); if (old == null) continue; old.copyNonNullFieldsFrom(s); old.clearIcon(); old.setTimestamp(System.currentTimeMillis()); }
+         return true;
+     }
+     private synchronized void away(Object[] ids) { for (Object i : ids) all.remove(i); }
+-    public void removeDynamicShortcuts(String pkg, List ids, int user) { away(ids.toArray()); }
+-    public void removeLongLivedShortcuts(String pkg, List ids, int user) { away(ids.toArray()); }
+-    public synchronized void removeAllDynamicShortcuts(String pkg, int user) { all.clear(); }
++    public AndroidFuture removeDynamicShortcuts(String pkg, List ids, int user) { away(ids.toArray()); return AndroidFuture.completedFuture(null); }
++    public AndroidFuture removeLongLivedShortcuts(String pkg, List ids, int user) { away(ids.toArray()); return AndroidFuture.completedFuture(null); }
++    public synchronized AndroidFuture removeAllDynamicShortcuts(String pkg, int user) { all.clear(); return AndroidFuture.completedFuture(null); }
+     /** Only a pinned one would stay to say that it is off. */
+-    public void disableShortcuts(String pkg, List ids, CharSequence why, int res, int user) { away(ids.toArray()); }
+-    public synchronized ParceledListSlice getShortcuts(String pkg, int which, int user) {
++    public AndroidFuture disableShortcuts(String pkg, List ids, CharSequence why, int res, int user) { away(ids.toArray()); return AndroidFuture.completedFuture(null); }
++    public synchronized AndroidFuture<ParceledListSlice> getShortcuts(String pkg, int which, int user) {
+         ArrayList<ShortcutInfo> l = new ArrayList<>();
+         if ((which & ShortcutManager.FLAG_MATCH_DYNAMIC) != 0) for (ShortcutInfo s : all.values()) l.add(s.clone(ShortcutInfo.CLONE_REMOVE_FOR_CREATOR));
+-        return new ParceledListSlice<>(l);
++        return AndroidFuture.completedFuture(new ParceledListSlice<>(l));
+     }
+     public int getMaxShortcutCountPerActivity(String pkg, int user) { return MOST; }
+     public int getRemainingCallCount(String pkg, int user) { return 10; }
+diff --git a/java/tinydroid/Small.java b/java/tinydroid/Small.java
+index 4ef2d63..fb8a5c7 100644
+--- a/java/tinydroid/Small.java
++++ b/java/tinydroid/Small.java
+@@ -48,7 +48,7 @@ final class Small {
+         public int checkSlicePermission(android.net.Uri u, String pkg, String auth, int pid, int uid, String[] auto) { return uid == Pm.UID ? 0 : -1; }
+     }
+     /** Nothing here can shake: whoever asks about effects gets an answer for each */
+-    public abstract static class Shake extends IVibratorService.Stub {
++    public abstract static class Shake extends android.os.IVibratorManagerService.Stub {
+         public boolean hasVibrator() { return false; }
+         public int[] areEffectsSupported(int[] e) { int[] r = new int[e.length]; Arrays.fill(r, Vibrator.VIBRATION_EFFECT_SUPPORT_NO); return r; }
+         public boolean[] arePrimitivesSupported(int[] p) { return new boolean[p.length]; }
+diff --git a/java/tinydroid/Store.java b/java/tinydroid/Store.java
+index 98a6622..2d12e7f 100644
+--- a/java/tinydroid/Store.java
++++ b/java/tinydroid/Store.java
+@@ -183,7 +183,7 @@ public final class Store {
+         ActivityInfo a = new ActivityInfo();
+         ApplicationInfo p = a.applicationInfo = new ApplicationInfo();
+         // without a source of its own it gets the resources of the framework and nothing else
+-        p.packageName = a.packageName = "android"; p.processName = a.processName = Pm.get().app.applicationInfo.processName; p.uid = Pm.UID; p.targetSdkVersion = 30; p.minSdkVersion = 30; p.dataDir = p.credentialProtectedDataDir = p.deviceProtectedDataDir = "/data/system"; p.enabled = true; p.flags = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED | ApplicationInfo.FLAG_HAS_CODE | ApplicationInfo.FLAG_SUPPORTS_RTL;
++        p.packageName = a.packageName = "android"; p.processName = a.processName = Pm.get().app.applicationInfo.processName; p.uid = Pm.UID; p.targetSdkVersion = p.minSdkVersion = android.os.Build.VERSION.SDK_INT; p.dataDir = p.credentialProtectedDataDir = p.deviceProtectedDataDir = "/data/system"; p.enabled = true; p.flags = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED | ApplicationInfo.FLAG_HAS_CODE | ApplicationInfo.FLAG_SUPPORTS_RTL;
+         a.name = cls; a.enabled = a.exported = true; a.nonLocalizedLabel = p.nonLocalizedLabel = tr("Files");
+         a.theme = !cls.equals("tinydroid.Pick") && !cls.equals("tinydroid.Downloads") && !cls.equals("tinydroid.Crop") && !cls.equals(Tempat.PAGE) ? android.R.style.Theme_Translucent_NoTitleBar : android.R.style.Theme_Material_Light_NoActionBar;
+         a.softInputMode = android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN;
+diff --git a/java/tinydroid/Wm.java b/java/tinydroid/Wm.java
+index 8ba7983..04b94bd 100644
+--- a/java/tinydroid/Wm.java
++++ b/java/tinydroid/Wm.java
+@@ -154,15 +154,15 @@ public abstract class Wm extends IWindowManager.Stub {
+     ArrayList<Win> sorted() { ArrayList<Win> l = new ArrayList<>(wins); l.sort((x, y) -> y.z() - x.z()); return l; }
+     /** The window in front that fills the screen has the status bar in hand, and no other: it is heard when it hides it with a WindowInsetsController. The bar has no surface of its own. */
+     private Win holder;
+-    private final InsetsSourceControl bar = new InsetsSourceControl(InsetsState.ITYPE_STATUS_BAR, null, new Point());
++    private final InsetsSourceControl bar = new InsetsSourceControl(InsetsState.ITYPE_STATUS_BAR, null, new Point(), android.graphics.Insets.NONE);
+     private void hand() {
+         Win top = null, old = holder;
+         for (Win w : wins) if (w.a.type < 1000 && w.a.width == -1 && w.a.height == -1 && w.shown() && (top == null || w.z() > top.z())) top = w;
+         if (top == null || top == old) return;
+         holder = top;
+         try {
+-            if (old != null && wins.contains(old)) old.client.insetsControlChanged(insets(old), new InsetsSourceControl[0]);
+-            top.client.insetsControlChanged(insets(top), new InsetsSourceControl[] { bar });
++            if (old != null && wins.contains(old)) old.client.insetsControlChanged(insets(old), new InsetsSourceControl[0], false, false);
++            top.client.insetsControlChanged(insets(top), new InsetsSourceControl[] { bar }, false, false);
+         } catch (RemoteException e) { }
+     }
+     void refocus() {
+@@ -189,7 +189,7 @@ public abstract class Wm extends IWindowManager.Stub {
+         Win w = of(window);
+         if (w == null || w != focus || captured == on) return;
+         captured = on;
+-        try { w.client.dispatchPointerCaptureChanged(on); } catch (RemoteException e) { }
++        // Pointer capture moved to the input dispatcher in Android S.
+     }
+     /** Something that is dragged: until the finger goes up it is no longer a touch for any window */
+     static class Drag { final IBinder token = new Binder(); SurfaceControl sc; float cx, cy, x, y; android.content.ClipData data; Win over; final ArrayList<Win> told = new ArrayList<>(); boolean dropped; }
+@@ -210,7 +210,7 @@ public abstract class Wm extends IWindowManager.Stub {
+     private void shadow(Drag g) { if (g.sc == null) return; try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.setLayer(g.sc, 1000000).setPosition(g.sc, g.x - g.cx, g.y - g.cy).setAlpha(g.sc, 0.7071f).show(g.sc).apply(); } }
+     private void say(Win w, int what, Drag g, boolean ok) {
+         boolean bare = what == DragEvent.ACTION_DRAG_EXITED || what == DragEvent.ACTION_DRAG_ENDED, drop = what == DragEvent.ACTION_DROP;
+-        try { w.client.dispatchDragEvent(DragEvent.obtain(what, bare ? 0 : g.x - w.frame.left, bare ? 0 : g.y - w.frame.top, null, bare || g.data == null ? null : g.data.getDescription(), drop ? g.data : null, null, ok)); } catch (RemoteException e) { }
++        try { w.client.dispatchDragEvent(DragEvent.obtain(what, bare ? 0 : g.x - w.frame.left, bare ? 0 : g.y - w.frame.top, 0, 0, null, bare || g.data == null ? null : g.data.getDescription(), drop ? g.data : null, null, null, ok)); } catch (RemoteException e) { }
+     }
+     /** Where the finger goes that drags */
+     private void draw(int action, float x, float y) {
+@@ -282,7 +282,9 @@ public abstract class Wm extends IWindowManager.Stub {
+     void moved(Win w, boolean draws, android.content.res.Configuration c) {
+         layout(w); place(w);
+         int b = w.on != null || w.frame.top > 0 ? 0 : barHeight();
+-        try { w.client.resized(w.frame, new Rect(0, barHidden ? 0 : b, 0, 0), new Rect(), new Rect(0, b, 0, 0), draws, new MergedConfiguration(c, c), w.frame, true, false, w.on == null ? 0 : w.on.id, new DisplayCutout.ParcelableWrapper()); } catch (RemoteException e) { }
++        try { android.window.ClientWindowFrames frames = new android.window.ClientWindowFrames();
++            frames.frame.set(w.frame); frames.displayFrame.set(screen(w)); frames.backdropFrame.set(w.frame);
++            w.client.resized(frames, draws, new MergedConfiguration(c, c), true, false, w.on == null ? 0 : w.on.id); } catch (RemoteException e) { }
+     }
+     /** It keeps its place, but nothing to draw on. */
+     static void bare(Win w) { if (w.sc != null) try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.hide(w.sc); t.remove(w.sc); t.apply(); } w.sc = null; }
+@@ -292,7 +294,7 @@ public abstract class Wm extends IWindowManager.Stub {
+     public int getDefaultDisplayRotation() { return Sys.display()[4]; }
+     void changed(Win w) {
+         layout(w); place(w);
+-        try { w.client.insetsChanged(insets(w)); } catch (RemoteException e) { }
++        try { w.client.insetsChanged(insets(w), false, false); } catch (RemoteException e) { }
+     }
+     void ime(int h) { if (h == imeHeight) return; imeHeight = h; for (Win w : new ArrayList<>(wins)) changed(w); }
+     void focusApp(IBinder t) { }
+@@ -594,6 +596,12 @@ public abstract class Wm extends IWindowManager.Stub {
+     abstract static class Session extends IWindowSession.Stub {
+         Wm wm;
+         public IWindowId getWindowId(IBinder t) { Win w = wm.of(t); if (w == null) return null; if (w.id == null) w.id = new Id(w); return w.id; }
++        public int addToDisplayAsUser(IWindow c, WindowManager.LayoutParams a, int vis, int disp, int user, android.view.InsetsVisibilities requested, InputChannel ch, InsetsState st, InsetsSourceControl[] ctl) {
++            return addToDisplayAsUser(c, 0, a, vis, disp, user, new Rect(), new Rect(), new Rect(), null, ch, st, ctl);
++        }
++        public int addToDisplay(IWindow c, WindowManager.LayoutParams a, int vis, int disp, android.view.InsetsVisibilities requested, InputChannel ch, InsetsState st, InsetsSourceControl[] ctl) {
++            return addToDisplayAsUser(c, a, vis, disp, 0, requested, ch, st, ctl);
++        }
+         public int addToDisplayAsUser(IWindow c, int seq, WindowManager.LayoutParams a, int vis, int disp, int user, Rect frame, Rect ci, Rect si, DisplayCutout.ParcelableWrapper cut, InputChannel ch, InsetsState st, InsetsSourceControl[] ctl) {
+             Win w = new Win();
+             w.client = c;
+@@ -603,7 +611,7 @@ public abstract class Wm extends IWindowManager.Stub {
+             w.on = Boards.of(disp);
+             if (disp != 0 && w.on == null) return WindowManagerGlobal.ADD_INVALID_DISPLAY;
+             if (a.type >= 1000 && a.type < 2000) { w.parent = wm.of(a.token); if (w.parent == null) return WindowManagerGlobal.ADD_BAD_SUBWINDOW_TOKEN; w.on = w.parent.on; }
+-            if (ch != null) { InputChannel[] p = InputChannel.openInputChannelPair("w"); w.in = p[0]; p[1].transferTo(ch); }
++            if (ch != null) { InputChannel[] p = InputChannel.openInputChannelPair("w"); w.in = p[0]; p[1].copyTo(ch); p[1].dispose(); }
+             if (w.on == null) { wm.wins.add(w); wm.restack(); } else { w.rank = w.order; Boards.wins.add(w); }
+             wm.layout(w);
+             frame.set(w.frame);
+@@ -611,7 +619,7 @@ public abstract class Wm extends IWindowManager.Stub {
+             int b = w.on != null || w.frame.top > 0 ? 0 : barHeight();
+             ci.set(0, wm.barHidden ? 0 : b, 0, 0);
+             si.set(0, b, 0, 0);
+-            return WindowManagerGlobal.ADD_FLAG_APP_VISIBLE | (wm.fingers ? WindowManagerGlobal.ADD_FLAG_IN_TOUCH_MODE : 0);
++            return WindowManagerGlobal.ADD_FLAG_USE_BLAST | WindowManagerGlobal.ADD_FLAG_APP_VISIBLE | (wm.fingers ? WindowManagerGlobal.ADD_FLAG_IN_TOUCH_MODE : 0);
+         }
+         public int addToDisplay(IWindow c, int seq, WindowManager.LayoutParams a, int vis, int disp, Rect f, Rect ci, Rect si, DisplayCutout.ParcelableWrapper cut, InputChannel ch, InsetsState st, InsetsSourceControl[] ctl) { return addToDisplayAsUser(c, seq, a, vis, disp, 0, f, ci, si, cut, ch, st, ctl); }
+         public void remove(IWindow c) {
+@@ -629,6 +637,11 @@ public abstract class Wm extends IWindowManager.Stub {
+             wm.restack();
+             wm.refocus();
+         }
++        public int relayout(IWindow c, WindowManager.LayoutParams a, int rw, int rh, int vis, int flags, long fn, android.window.ClientWindowFrames frames, MergedConfiguration mc, SurfaceControl out, InsetsState st, InsetsSourceControl[] ctl, Point size) {
++            Win w = wm.of(c);
++            if (w != null) frames.displayFrame.set(wm.screen(w));
++            return relayout(c, 0, a, rw, rh, vis, flags, fn, frames.frame, new Rect(), new Rect(), new Rect(), frames.backdropFrame, null, mc, out, st, ctl, size, null);
++        }
+         public int relayout(IWindow c, int seq, WindowManager.LayoutParams a, int rw, int rh, int vis, int flags, long fn, Rect frame, Rect ci, Rect vi, Rect si, Rect back, DisplayCutout.ParcelableWrapper cut, MergedConfiguration mc, SurfaceControl out, InsetsState st, InsetsSourceControl[] ctl, Point size, SurfaceControl blast) {
+             Win w = wm.of(c);
+             if (w == null) return 0;

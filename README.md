@@ -1,3 +1,5 @@
+> **Experimental Android 12L fork** ? The [API 32 build and test guide](docs/android-12l.md) describes the new image, Rust runtime changes and remaining compatibility gaps. The upstream release downloads and measurements below refer to Android 11. This fork does not include Google Play services.
+
 <p align="center">
   <img src="assets/banner.svg" alt="Tinydroid: an entire Android emulator in 50 MB of RAM" width="100%">
 </p>

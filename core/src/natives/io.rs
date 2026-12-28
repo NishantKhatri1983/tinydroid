@@ -73,6 +73,12 @@ pub fn new_fd(vm: &mut Vm, fd: i32) -> Ref {
     let o = vm.heap.new_obj(c);
     let f = vm.field_off(c, "descriptor");
     vm.heap.w32(o, f, fd as u32);
+    // Native construction bypasses the Java field initializer in 12L.
+    if let Some(lock) = vm.find_field(c, b"releaseLock", None) {
+        let object = vm.boot("Ljava/lang/Object;");
+        let monitor = vm.heap.new_obj(object);
+        vm.heap.wref(o, lock.off(), monitor);
+    }
     o
 }
 fn path(vm: &Vm, r: Ref) -> Result<String, Trap> { if r == 0 { err(NPE, "path == null") } else { Ok(vm.str_get(r)) } }

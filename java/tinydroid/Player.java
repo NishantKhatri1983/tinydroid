@@ -531,6 +531,8 @@ public final class Player implements Runnable {
     }
 
     // ---- what MediaPlayer calls ----
+    // 12L adds an attribution parcel. Playback still belongs to the current guest.
+    static void native_setup(MediaPlayer p, Object ref, android.os.Parcel attribution) { native_setup(p, ref); }
     static void native_setup(MediaPlayer p, Object ref) { all.put(p, new Player(ref, android.media.AudioSystem.newAudioSessionId())); }
     static void native_finalize(MediaPlayer p) { _release(p); }
     static void _release(MediaPlayer p) { Player x = all.remove(p); if (x != null) x.end(); }

@@ -889,7 +889,12 @@ fn fell(m: &mut Machine, what: Option<(&str, &str)>) {
 #[cfg(windows)]
 fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: std::rc::Rc<std::cell::RefCell<Sound>>, mut adb: Option<adb::Adb>) -> Result<(), String> {
     use os::window::{self as w, Ask};
-    sound.borrow_mut().on = true;
+    let audible = std::env::var("TINYDROID_AUDIO").as_deref() != Ok("0");
+    sound.borrow_mut().on = audible;
+    let mut initial_full = match std::env::var("TINYDROID_FULLSCREEN").as_deref() {
+        Ok("1") => Some(true), Ok("0") => Some(false), _ => None,
+    };
+    if let Some(on) = initial_full { w::full(on); }
     let mut next = std::time::Instant::now();
     // the graphics card has drawn this game, 1 while the device stood, 2 while it lay; and for so many seconds it has had too few pixels for its window
     let (mut drawn, mut coarse) = (0u32, 0u32);
@@ -936,7 +941,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
                 Event::Other(s) if s.starts_with("mute ") => os::MUTE.store(s.ends_with('1') as u32, std::sync::atomic::Ordering::Relaxed),
                 Event::Other(s) if s == "pick" => w::pick(None),
                 Event::Other(s) if s.starts_with("fps ") => w::fps(s[4..].parse().unwrap_or(0)),
-                Event::Other(s) if s.starts_with("penuh ") => w::full(s.ends_with('1')),
+                Event::Other(s) if s.starts_with("penuh ") => w::full(initial_full.take().unwrap_or_else(|| s.ends_with('1'))),
                 Event::Other(s) if s.starts_with("typing ") => w::typing(s.ends_with('1')),
                 Event::Other(s) if s.starts_with("caret ") => { let v: Vec<i32> = s.split(' ').filter_map(|n| n.parse().ok()).collect(); if let [l, t, r, b] = v[..] { w::caret(l, t, r, b); } }
                 Event::Other(s) if s.starts_with("chosen ") => w::chosen(match &s[7..] { "on" => 1, "off" => 2, _ => 0 }),
@@ -972,7 +977,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
         if close.is_some_and(|c| { let t = c.elapsed().as_millis(); t > 2500 || t > 250 && d > 80_000_000 }) { end(&mut m); }
         if m.vm.exit_code.is_some() { if close.is_some() { end(&mut m); } go("", &mut m, &mut adb); }
         w::pump(&mut m);
-        { let mut s = sound.borrow_mut(); if !s.pcm.is_empty() { os::sound::play(&s.pcm); s.pcm.clear(); } }
+        { let mut s = sound.borrow_mut(); if !s.pcm.is_empty() { if audible { os::sound::play(&s.pcm); } s.pcm.clear(); } }
         let now = std::time::Instant::now();
         if now >= next && w::shown() && w::playing() && tinydroid_core::gl::host::who().is_some() {
             let (x, y) = m.size();

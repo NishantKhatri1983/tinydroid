@@ -301,6 +301,15 @@ pub fn register(n: &mut Nats) {
 
     // ---- typefaces ----
     n.class("Landroid/graphics/Typeface;");
+    n.n("nativeWarmUpCache", |_, _| Ok(0)); // fonts are mapped lazily
+    n.n("nativeForceSetStaticFinalField", |vm, a| {
+        let c = vm.boot("Landroid/graphics/Typeface;");
+        let name = vm.str_get(a.r(0));
+        if let Some(f) = vm.find_field(c, name.as_bytes(), Some(b"Landroid/graphics/Typeface;")) {
+            if f.is_static() { vm.static_set(f, a.r(1) as u64); }
+        }
+        Ok(0)
+    });
     n.n("nativeCreateFromArray", |vm, a| {
         let mut fams: Vec<Rc<Family>> = (0..vm.heap.len(a.r(0))).map(|i| unsafe { &*(vm.heap.r64(a.r(0), 8 + i * 8) as usize as *const Rc<Family>) }.clone()).collect();
         fams.retain(|f| !f.fonts.is_empty());
@@ -357,17 +366,34 @@ pub fn register(n: &mut Nats) {
     n.class("Landroid/graphics/fonts/Font$Builder;");
     n.n("nInitBuilder", |_, _| Ok(crate::handle(Axes::new())));
     n.n("nAddAxis", |_, a| { unsafe { &mut *(a.j(0) as usize as *mut Axes) }.push((a.u(2), a.f(3))); Ok(0) });
-    n.n("nBuild", |vm, a| {
-        // builder, buffer, path, weight, italic, ttcIndex
+    fn build_font(vm: &mut Vm, a: A, weight: usize) -> NRes {
+        // 12L adds a locale string between path and weight.
         let p = crate::natives::io::buf_ptr(vm, a.r(2));
         let n = vm.get_field(a.r(2), "capacity") as usize;
         let d: &'static [u8] = unsafe { std::slice::from_raw_parts(p, n) };
         vm.global(a.r(2));
         let s = if a.r(3) == 0 { String::new() } else { vm.str_get(a.r(3)) };
         let ax = *unsafe { Box::from_raw(a.j(0) as usize as *mut Axes) };
-        match font(vm, d, a.i(6).max(0) as usize, &s, Some(a.i(4) as u16), Some(a.z(5))) { Some(f) => { let mut f = varied(vm, f, &ax); if let Some(g) = Rc::get_mut(&mut f) { g.weight = a.i(4) as u16; } Ok(crate::handle(f)) } None => crate::natives::lang::err("Ljava/lang/IllegalArgumentException;", "Failed to create internal object. maybe invalid font data.") }
+        match font(vm, d, a.i(weight + 2).max(0) as usize, &s, Some(a.i(weight) as u16), Some(a.z(weight + 1))) { Some(f) => { let mut f = varied(vm, f, &ax); if let Some(g) = Rc::get_mut(&mut f) { g.weight = a.i(weight) as u16; } Ok(crate::handle(f)) } None => crate::natives::lang::err("Ljava/lang/IllegalArgumentException;", "Failed to create internal object. maybe invalid font data.") }
+    }
+    n.n("nBuild(JLjava/nio/ByteBuffer;Ljava/lang/String;IZI)J", |vm, a| build_font(vm, a, 4));
+    n.n("nBuild(JLjava/nio/ByteBuffer;Ljava/lang/String;Ljava/lang/String;IZI)J", |vm, a| build_font(vm, a, 5));
+    n.n("nGetReleaseNativeFont", |_, _| Ok(crate::finalizer::<Rc<Font>>()));
+    n.class("Landroid/graphics/fonts/Font;");
+    n.n("nGetPackedStyle", |_, a| {
+        let f = unsafe { &*(a.j(0) as usize as *const Rc<Font>) };
+        Ok(u64::from(f.weight) | ((f.italic as u64) << 16))
     });
     n.n("nGetReleaseNativeFont", |_, _| Ok(crate::finalizer::<Rc<Font>>()));
+    n.n("nGetIndex", |_, a| Ok(unsafe { &*(a.j(0) as usize as *const Rc<Font>) }.ttc as u64));
+    n.n("nGetAxisCount", |_, _| Ok(0)); // varied fonts are materialized as a single face
+    n.n("nCloneFont", |_, a| Ok(crate::handle(unsafe { &*(a.j(0) as usize as *const Rc<Font>) }.clone())));
+    n.n("nGetSourceId", |_, a| Ok(unsafe { &*(a.j(0) as usize as *const Rc<Font>) }.id as u64));
+    n.n("nGetFontPath", |vm, a| Ok(vm.str_new(&unsafe { &*(a.j(0) as usize as *const Rc<Font>) }.path) as u64));
+    n.class("Landroid/graphics/fonts/FontFamily;");
+    fn family(h: i64) -> &'static Family { unsafe { &*(h as usize as *const Rc<Family>) } }
+    n.n("nGetFontSize", |_, a| Ok(family(a.j(0)).fonts.len() as u64));
+    n.n("nGetFont", |_, a| Ok(family(a.j(0)).fonts.get(a.u(2) as usize).map_or(0, |f| crate::handle(f.clone()))));
     n.class("Landroid/graphics/fonts/FontFamily$Builder;");
     n.n("nInitBuilder", |_, _| Ok(crate::handle(Vec::<Rc<Font>>::new())));
     n.n("nAddFont", |_, a| { fams(a.j(0)).push(unsafe { &*(a.j(2) as usize as *const Rc<Font>) }.clone()); Ok(0) });

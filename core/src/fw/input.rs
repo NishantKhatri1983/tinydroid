@@ -230,7 +230,14 @@ pub fn inject(vm: &mut Vm, e: InputEv) {
 pub fn register(n: &mut Nats) {
     n.class("Landroid/view/InputChannel;");
     // mPtr is a channel number shared by both ends of the pair
-    n.n("nativeOpenInputChannelPair", |vm, _| {
+    // 12L constructs the Java peers itself and duplicates only their channel numbers.
+    n.n("nativeOpenInputChannelPair(Ljava/lang/String;)[J", |vm, _| {
+        vm.ext.fw.chans.push(0);
+        let id = vm.ext.fw.chans.len() as i64;
+        Ok(vm.arr_longs(&[id, id]) as u64)
+    });
+    n.n("nativeGetFinalizer", |_, _| Ok(crate::end(|_| {})));
+    n.n("nativeOpenInputChannelPair(Ljava/lang/String;)[Landroid/view/InputChannel;", |vm, _| {
         vm.ext.fw.chans.push(0);
         let id = vm.ext.fw.chans.len() as u64;
         let c = vm.boot("Landroid/view/InputChannel;");
@@ -243,7 +250,8 @@ pub fn register(n: &mut Nats) {
     n.n("nativeDispose", |_, _| Ok(0));
     n.n("nativeRelease", |_, _| Ok(0));
     n.n("nativeTransferTo", |vm, a| { let v = vm.get_field(a.r(0), "mPtr"); vm.set_field(a.r(1), "mPtr", v); vm.set_field(a.r(0), "mPtr", 0); Ok(0) });
-    n.n("nativeDup", |vm, a| { let v = vm.get_field(a.r(0), "mPtr"); vm.set_field(a.r(1), "mPtr", v); Ok(0) });
+    n.n("nativeDup(J)J", |_, a| Ok(a.j(0) as u64));
+    n.n("nativeDup(Landroid/view/InputChannel;)V", |vm, a| { let v = vm.get_field(a.r(0), "mPtr"); vm.set_field(a.r(1), "mPtr", v); Ok(0) });
     n.n("nativeReadFromParcel", |_, _| Ok(0));
     n.n("nativeWriteToParcel", |_, _| Ok(0));
     n.n("nativeGetName", |vm, _| Ok(vm.str_new("channel") as u64));

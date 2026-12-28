@@ -386,9 +386,22 @@ pub fn register(n: &mut Nats) {
     n.n("nativeRetrieveAttributes", |vm, a| resolve_attrs(vm, a, false));
 
     n.n("nativeThemeCreate", |_, a| Ok(crate::handle(Theme::new(a.j(0) as usize))));
+    n.n("nativeGetThemeFreeFunction", |_, _| Ok(crate::finalizer::<Theme>()));
     n.n("nativeThemeDestroy", |_, a| { free::<Theme>(a.j(0)); Ok(0) });
     n.n("nativeThemeApplyStyle", |_, a| { let t = th(a.j(2)); t.am = a.j(0) as usize; t.apply(a.u(4), a.z(5)); Ok(0) });
     n.n("nativeThemeCopy", |_, a| { if a.j(2) != a.j(6) { th(a.j(2)).copy(th(a.j(6))); } Ok(0) });
+    n.n("nativeThemeRebase", |vm, a| {
+        let t = th(a.j(2));
+        let (styles, force) = (a.r(4), a.r(5));
+        t.clear();
+        t.am = a.j(0) as usize;
+        if styles != 0 && force != 0 {
+            for i in 0..a.u(6).min(vm.heap.len(styles)).min(vm.heap.len(force)) {
+                t.apply(vm.heap.r32(styles, 8 + 4 * i), vm.heap.r8(force, 8 + i) != 0);
+            }
+        }
+        Ok(0)
+    });
     n.n("nativeThemeClear", |_, a| { th(a.j(0)).clear(); Ok(0) });
     n.n("nativeThemeGetAttributeValue", |vm, a| {
         let t = th(a.j(2));

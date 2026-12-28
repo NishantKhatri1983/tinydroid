@@ -167,6 +167,12 @@ fn poll_once(vm: &mut Vm, a: A) -> NRes {
         let o = if w == 0 { 0 } else { vm.heap.r32(w, vm.heap.referent_off) };
         if o == 0 { return Ok(0); }
         let c = vm.boot("Landroid/view/DisplayEventReceiver;");
+        if let Some(m) = vm.try_method(c, "dispatchVsync", "(JJIJJJ)V") {
+            let interval = vm.ext.fw.pulse.every();
+            let deadline = at.saturating_add(interval);
+            return Err(Trap::call(m, &[o, at as u32, (at >> 32) as u32, 0, 0, f,
+                f, 0, deadline as u32, (deadline >> 32) as u32, interval as u32, (interval >> 32) as u32]));
+        }
         let m = vm.method(c, "dispatchVsync", "(JJI)V");
         return Err(Trap::call(m, &[o, at as u32, (at >> 32) as u32, 0, 0, f]));
     }

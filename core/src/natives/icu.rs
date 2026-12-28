@@ -22,11 +22,15 @@ fn canon(n: &str) -> Option<(&'static str, &'static str, u8, &'static [&'static 
 fn iarr(vm: &mut Vm, r: Ref, i: u32, v: i32) { vm.heap.w32(r, 8 + i * 4, v as u32) }
 
 pub fn register(n: &mut Nats) {
-    n.class("Lcom/android/icu/util/Icu4cMetadata;");
-    n.n("getCldrVersion", |vm, _| Ok(vm.str_new("36.0") as u64));
-    n.n("getIcuVersion", |vm, _| Ok(vm.str_new("66.1") as u64));
-    n.n("getUnicodeVersion", |vm, _| Ok(vm.str_new("13.0") as u64));
-    n.n("getTzdbVersion", |vm, _| Ok(vm.str_new("2020a") as u64));
+    fn is_12l(vm: &Vm) -> bool { vm.props.iter().any(|(k, v)| k == "ro.build.version.sdk" && v == "32") }
+    // Android 12L queries the same native data through libcore.
+    for owner in ["Lcom/android/icu/util/Icu4cMetadata;", "Llibcore/icu/ICU;"] {
+        n.class(owner);
+        n.n("getCldrVersion", |vm, _| Ok(vm.str_new(if is_12l(vm) { "38.1" } else { "36.0" }) as u64));
+        n.n("getIcuVersion", |vm, _| Ok(vm.str_new(if is_12l(vm) { "68.2" } else { "66.1" }) as u64));
+        n.n("getUnicodeVersion", |vm, _| Ok(vm.str_new("13.0") as u64));
+        n.n("getTzdbVersion", |vm, _| Ok(vm.str_new("2020a") as u64));
+    }
     n.class("Lcom/android/icu/util/CaseMapperNative;");
     fn turned(vm: &mut Vm, a: A, up: bool) -> NRes { let (s, l) = (vm.str_to16(a.r(0)), super::world::Tag::parse(&vm.str_get(a.r(1))).lang); let v = crate::casing::turn(&s, up, &l); if v == s { return Ok(a.r(0) as u64); } Ok(vm.str_utf16(&v) as u64) }
     n.n("toLowerCase(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", |vm, a| turned(vm, a, false));
