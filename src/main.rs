@@ -46,6 +46,7 @@ enum Target {
     File(PathBuf),
     Phone(usize),
     GooglePlay { compact: bool },
+    TapoPc,
     ClashPc,
 }
 fn err(s: &str) -> io::Error {
@@ -252,7 +253,9 @@ fn local(base: &Path, t: Target, s: Settings) -> io::Result<Command> {
                 }
             }
         }
-        Target::Phone(_) | Target::GooglePlay { .. } | Target::ClashPc => unreachable!(),
+        Target::Phone(_) | Target::GooglePlay { .. } | Target::ClashPc | Target::TapoPc => {
+            unreachable!()
+        }
     }
     Ok(c)
 }
@@ -271,7 +274,8 @@ fn stop_view(base: &Path) -> io::Result<()> {
 }
 fn run(t: Target, s: Settings) -> io::Result<()> {
     match t {
-        Target::GooglePlay { compact } => return play::launch(s.audio, compact),
+        Target::GooglePlay { compact } => return play::launch(s.audio, compact, play::App::Store),
+        Target::TapoPc => return play::launch(s.audio, false, play::App::Tapo),
         Target::ClashPc => return ui::clash_pc(),
         _ => {}
     }
@@ -328,6 +332,7 @@ fn main() {
             Some("--home") => target = Some(Target::Home),
             Some("--mx") => target = Some(Target::Mx),
             Some("--live") => target = Some(Target::Live),
+            Some("--tapo-pc") => target = Some(Target::TapoPc),
             Some("--play") => target = Some(Target::GooglePlay { compact: false }),
             Some("--play-light") => target = Some(Target::GooglePlay { compact: true }),
             Some("--clash-pc") => target = Some(Target::ClashPc),
