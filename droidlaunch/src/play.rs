@@ -25,7 +25,7 @@ fn official_image(config: &str, source: &str) -> bool {
         && setting(source, "SystemImage.TagId") == Some("google_apis_playstore")
         && setting(source, "SystemImage.Abi") == Some("x86_64")
 }
-fn options(audio: bool) -> Vec<&'static str> {
+fn options(audio: bool, compact: bool) -> Vec<&'static str> {
     let mut v = vec![
         "-avd",
         NAME,
@@ -39,12 +39,15 @@ fn options(audio: bool) -> Vec<&'static str> {
         "-gpu",
         "auto",
     ];
+    if compact {
+        v.extend(["-lowram", "-memory", "2048"]);
+    }
     if !audio {
         v.push("-no-audio")
     }
     v
 }
-fn prepare(sdk: &Path, avds: &Path, audio: bool) -> io::Result<Command> {
+fn prepare(sdk: &Path, avds: &Path, audio: bool, compact: bool) -> io::Result<Command> {
     let exe = sdk.join("emulator/emulator.exe");
     let image = sdk.join(IMAGE);
     if !exe.is_file() || !image.join("system.img").is_file() {
@@ -73,18 +76,18 @@ fn prepare(sdk: &Path, avds: &Path, audio: bool) -> io::Result<Command> {
         .env("ANDROID_HOME", sdk)
         .env("ANDROID_SDK_ROOT", sdk)
         .env("ANDROID_AVD_HOME", avds)
-        .args(options(audio))
+        .args(options(audio, compact))
         .creation_flags(0x08000000);
     Ok(c)
 }
-pub fn desktop(audio: bool) -> io::Result<Command> {
+pub fn desktop(audio: bool, compact: bool) -> io::Result<Command> {
     let sdk = env::var_os("ANDROID_HOME")
         .map(PathBuf::from)
         .ok_or_else(|| err("Set ANDROID_HOME to the Android SDK."))?;
     let home = env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .ok_or_else(|| err("Missing Windows user profile."))?;
-    prepare(&sdk, &home.join(".android/avd"), audio)
+    prepare(&sdk, &home.join(".android/avd"), audio, compact)
 }
 fn verify_target(adb: &Path, name: &str) -> io::Result<()> {
     let id = adb_query(adb, &["-s", SERIAL, "emu", "avd", "name"])?;
@@ -122,8 +125,8 @@ fn open_store(adb: &Path, name: &str) -> io::Result<()> {
     Ok(())
 }
 
-pub fn launch(audio: bool) -> io::Result<()> {
-    let mut cmd = desktop(audio)?;
+pub fn launch(audio: bool, compact: bool) -> io::Result<()> {
+    let mut cmd = desktop(audio, compact)?;
     let adb = adb_path()?;
     // Never use an implicit device, even when the phone is the sole connected target.
     let devices = adb_query(&adb, &["devices"])?;
@@ -149,6 +152,15 @@ pub fn launch(audio: bool) -> io::Result<()> {
             )
             .is_ok_and(|v| v.trim() == "1")
         {
+            // Android can announce boot completion before the Store launcher
+            // activity resolves. Let Play services finish initialising first.
+            std::thread::sleep(std::time::Duration::from_secs(9));
+            for _ in 0..4 {
+                if open_store(&adb, NAME).is_ok() {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
             return open_store(&adb, NAME);
         }
     }
@@ -190,12 +202,21 @@ mod tests {
     }
     #[test]
     fn launch_configuration() {
-        let quiet = options(false);
+        let quiet = options(false, false);
+        assert!(!quiet.contains(&"-lowram"));
+        let light = options(false, true);
+        assert!(
+            light
+                .windows(3)
+                .any(|v| v == ["-lowram", "-memory", "2048"])
+        );
+        assert!(light.contains(&"-no-audio"));
+        assert!(!light.contains(&"-wipe-data"));
         assert_eq!(&quiet[..2], ["-avd", NAME]);
         assert!(quiet.contains(&"-no-audio"));
         assert!(quiet.contains(&"-no-snapshot"));
         assert!(!quiet.contains(&"-wipe-data"));
-        assert!(!options(true).contains(&"-no-audio"));
+        assert!(!options(true, false).contains(&"-no-audio"));
         assert!(!quiet.contains(&"-no-window"));
     }
 }

@@ -45,7 +45,7 @@ enum Target {
     Live,
     File(PathBuf),
     Phone(usize),
-    GooglePlay,
+    GooglePlay { compact: bool },
     ClashPc,
 }
 fn err(s: &str) -> io::Error {
@@ -237,6 +237,11 @@ fn local(base: &Path, t: Target, s: Settings) -> io::Result<Command> {
                     }
                     "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v" => {
                         mx()?;
+                        // Offline local playback needs no browser processes. Keep
+                        // WebView available for the library, login and other APKs.
+                        if !s.net {
+                            c.env("TINYDROID_BROWSER", "").env("TINYDROID_WEBVIEW2", "");
+                        }
                         c.arg("--open").arg(video(&p, &data, &ext)?);
                     }
                     _ => {
@@ -247,7 +252,7 @@ fn local(base: &Path, t: Target, s: Settings) -> io::Result<Command> {
                 }
             }
         }
-        Target::Phone(_) | Target::GooglePlay | Target::ClashPc => unreachable!(),
+        Target::Phone(_) | Target::GooglePlay { .. } | Target::ClashPc => unreachable!(),
     }
     Ok(c)
 }
@@ -266,7 +271,7 @@ fn stop_view(base: &Path) -> io::Result<()> {
 }
 fn run(t: Target, s: Settings) -> io::Result<()> {
     match t {
-        Target::GooglePlay => return play::launch(s.audio),
+        Target::GooglePlay { compact } => return play::launch(s.audio, compact),
         Target::ClashPc => return ui::clash_pc(),
         _ => {}
     }
@@ -323,11 +328,14 @@ fn main() {
             Some("--home") => target = Some(Target::Home),
             Some("--mx") => target = Some(Target::Mx),
             Some("--live") => target = Some(Target::Live),
-            Some("--play") => target = Some(Target::GooglePlay),
+            Some("--play") => target = Some(Target::GooglePlay { compact: false }),
+            Some("--play-light") => target = Some(Target::GooglePlay { compact: true }),
             Some("--clash-pc") => target = Some(Target::ClashPc),
-            Some("--check-play") => {
-                std::process::exit(if play::desktop(false).is_ok() { 0 } else { 1 })
-            }
+            Some("--check-play") => std::process::exit(if play::desktop(false, false).is_ok() {
+                0
+            } else {
+                1
+            }),
             Some("--end-view") => {
                 let base = env::current_exe()
                     .unwrap()
@@ -434,6 +442,47 @@ mod tests {
         );
         fs::remove_dir_all(d).unwrap();
     }
+    #[test]
+    fn only_offline_file_playback_skips_browser_helpers() {
+        let d = env::temp_dir().join(format!("droidlaunch-video-{}", std::process::id()));
+        fs::create_dir_all(d.join("native32/system")).unwrap();
+        fs::create_dir_all(d.join("td32/data/app/com.mxtech.videoplayer.qt")).unwrap();
+        let movie = d.join("sample.mp4");
+        let apk = d.join("app.apk");
+        fs::write(&movie, b"video").unwrap();
+        fs::write(&apk, b"package").unwrap();
+        for (target, net, skip) in [
+            (Target::File(movie.clone()), false, true),
+            (Target::File(movie), true, false),
+            (Target::File(apk), false, false),
+            (Target::Mx, false, false),
+            (Target::Mx, true, false),
+        ] {
+            let cmd = local(
+                &d,
+                target,
+                Settings {
+                    net,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            for key in ["TINYDROID_BROWSER", "TINYDROID_WEBVIEW2"] {
+                assert_eq!(
+                    cmd.get_envs()
+                        .any(|(k, v)| k == key && v.is_some_and(|s| s.is_empty())),
+                    skip
+                );
+            }
+            assert!(!cmd.get_args().any(|a| a == "--play" || a == "--play-light"));
+            assert!(
+                cmd.get_envs()
+                    .any(|(k, v)| k == "TINYDROID_AUDIO" && v.unwrap() == "0")
+            );
+        }
+        fs::remove_dir_all(d).unwrap();
+    }
+
     #[test]
     fn local_switches() {
         let d = env::temp_dir().join(format!("droidlaunch-test-{}", std::process::id()));
