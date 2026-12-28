@@ -28,11 +28,21 @@ Build with stable Rust for Windows x64 using `cargo build --release --locked`. R
 
 For optional phone mode, install the [official Windows scrcpy 5.2 release](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) under DroidLaunch/scrcpy-win64-v5.2, with Android platform tools at `C:\Program Files\Android\platform-tools`. Device selection rejects ambiguous connections. No APKs are installed by the phone buttons. In phone mode, Google Play services remain on the phone. This project does not bundle Google services or handle passwords, OTPs, DRM or device certification.
 
+## Choosing an Android version
+
+Opening an APK or split directory in the Windows UI checks the manifest when available. If Android 11 is selected and the app requires API 31 or 32, you can use Android 12L for that one launch. A higher minimum offers the separate Play profile. Declining cancels the launch. Default local launches skip this check for nested bundles to avoid decompressing the base twice. Explicit Android 11 selection checks those bundles too. An unreadable manifest leaves the normal local launch path available. The minimum version alone cannot establish compatibility.
+
 ## Google Play on Windows
 
 The Google emulator is optional. Launching a local APK, video, MX Quiet or Android home keeps it closed. **Play Store** opens the Google Play app in a separate Android 16 environment for local development and debugging. **Light mode** requests 2048 MiB of guest RAM for any PC app shortcut. Leaving it clear uses the configured 2560 MiB. Close the Android window to apply changes to memory, graphics or sound. The launcher reuses an existing session.
 
 Use **Tapo on PC**, **Prime Video**, **JioHotstar** or **Clash of Clans** in the Google Play section to open an installed app. For other apps, paste the package ID from the `id=` parameter of a Play Store link in **App ID**, then select **Open app**. For example, use `org.fossify.math` for Fossify Calculator. The launcher asks the Android package manager for that app's launcher activity. If Android reports none, DroidLaunch requests its page in the official Play Store. The Store can ask you to sign in first. Select the shortcut again after installing. The launcher never installs, purchases or signs in automatically.
+
+Select **Find APK in Play** and choose an APK or split bundle to fill the App ID field. Check the ID and minimum Android API in the prompt. Choose **No** to stay local. Choosing **Yes** asks the separate Google Play profile to open an installed app or its Store listing. The lookup uses only the ID. It never sends or installs the selected APK. The listing may have a different publisher, signature or version. Verify the publisher before installing.
+
+The local reader accepts binary Android manifests, split directories containing base.apk and common ZIP, XAPK, APKM and APKS layouts. It reads stored or deflated entries without extracting files. Encrypted archives, ZIP64, ambiguous base files and some streamed bundles are unsupported. The reader caps the central directory at 64 MiB, the manifest at 4 MiB and the inner APK scan at 128 MiB. For unsupported bundles, choose an individual base APK or enter the ID manually.
+
+From a command line, use `--inspect-apk PATH` with redirected output to read the package ID and minimum API separated by a space. A zero API means unknown. Exit code 1 indicates a read error. This command starts no Android processes. Use `--play-apk PATH` or `--play-light-apk PATH` to explicitly request the same ID in the separate profile without a confirmation dialog.
 
 Enter Google account information only in Google's own Android screen. Apps and sign-in state stay in the desktop device, separate from TinyDroid and the live browser view. Closing the emulator preserves local data. The launcher does not read the sign-in fields. A Google account in Play Store does not guarantee Play Games authentication or video playback. Apps may require supported hardware, a particular region or a certified device.
 

@@ -349,13 +349,25 @@ mod tests {
         assert_eq!(env::var("ADB_SERVER_SOCKET").as_deref(), Ok("tcp:5043"));
         let adb =
             PathBuf::from(env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
-        for id in [
-            "org.fossify.math",
-            "net.gsantner.markor",
-            "com.supercell.clashofclans",
-        ] {
-            open_app(&adb, "DroidLaunch_Play_36", Some(id)).unwrap();
-            let expected = if id == "com.supercell.clashofclans" {
+        let samples = env::var_os("DROIDLAUNCH_TEST_APKS");
+        let missing = if samples.is_some() {
+            "org.fossify.clock"
+        } else {
+            "com.supercell.clashofclans"
+        };
+        for id in ["org.fossify.math", "net.gsantner.markor", missing] {
+            let file = match id {
+                "org.fossify.math" => "Calculator.apk",
+                "net.gsantner.markor" => "markor.apk",
+                _ => "Clock.apk",
+            };
+            let app = samples
+                .as_ref()
+                .map(|dir| apk::inspect(&PathBuf::from(dir).join(file)).unwrap());
+            let package = app.as_ref().map_or(id, |app| app.id.as_str());
+            assert_eq!(package, id);
+            open_app(&adb, "DroidLaunch_Play_36", Some(package)).unwrap();
+            let expected = if id == missing {
                 "com.android.vending"
             } else {
                 id

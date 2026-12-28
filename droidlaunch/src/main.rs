@@ -6,6 +6,7 @@ use std::{
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
+mod apk;
 mod pins;
 mod play;
 mod ui;
@@ -362,6 +363,34 @@ fn main() {
                     package: play::TAPO.into(),
                     compact: false,
                 })
+            }
+            Some("--inspect-apk" | "--play-apk" | "--play-light-apk") => {
+                let result = args
+                    .next()
+                    .ok_or_else(|| err("Choose a local APK or archive."))
+                    .and_then(|file| apk::inspect(Path::new(&file)));
+                if arg == "--inspect-apk" {
+                    match result {
+                        Ok(app) => println!("{} {}", app.id, app.minimum.unwrap_or(0)),
+                        Err(e) => {
+                            eprintln!("{e}");
+                            std::process::exit(1);
+                        }
+                    }
+                    return;
+                }
+                match result {
+                    Ok(app) => {
+                        target = Some(Target::PlayApp {
+                            package: app.id,
+                            compact: arg == "--play-light-apk",
+                        })
+                    }
+                    Err(e) => {
+                        ui::alert(&e.to_string());
+                        std::process::exit(1);
+                    }
+                }
             }
             Some("--play-app" | "--play-light-app") => {
                 let package = args

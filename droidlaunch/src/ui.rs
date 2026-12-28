@@ -62,15 +62,83 @@ fn pick(h: HWND, movie: bool) -> Option<PathBuf> {
     }
     Some(OsString::from_wide(&path[..path.iter().position(|x| *x == 0)?]).into())
 }
+fn find_in_play(h: HWND, path: &std::path::Path) {
+    let app = match apk::inspect(path) {
+        Ok(app) => app,
+        Err(e) => return alert(&e.to_string()),
+    };
+    offer_play(h, app, "");
+}
+fn offer_play(h: HWND, app: apk::App, reason: &str) {
+    let minimum = app
+        .minimum
+        .map_or_else(|| "unknown".to_string(), |n| format!("API {n}"));
+    let question = format!(
+        "{}\nMinimum API for this file: {minimum}.\n\n{reason}Open this app in the Google Play profile? If it is missing, the Play Store will open.\n\nOnly the app ID is used. The file stays on this PC. Check the publisher before installing.",
+        app.id
+    );
+    unsafe {
+        SetWindowTextW(GetDlgItem(h, 44), wide(&app.id).as_ptr());
+        if MessageBoxW(
+            h,
+            wide(&question).as_ptr(),
+            wide("Find APK in Google Play").as_ptr(),
+            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+        ) == IDYES
+        {
+            start(
+                h,
+                Target::PlayApp {
+                    package: app.id,
+                    compact: SendMessageW(GetDlgItem(h, 6), BM_GETCHECK, 0, 0) == 1,
+                },
+            );
+        }
+    }
+}
 fn start(h: HWND, t: Target) {
     let check = |id| unsafe { SendMessageW(GetDlgItem(h, id), BM_GETCHECK, 0, 0) == 1 };
-    let s = Settings {
+    let mut s = Settings {
         full: check(1),
         audio: check(2),
         legacy: check(3),
         net: check(4),
         import: check(5),
     };
+    // This check is advisory. An unreadable manifest must not block the
+    // ordinary runtime, and videos never go through the APK reader.
+    if let Target::File(path) = &t
+        && apk::preflight(path, s.legacy)
+        && let Ok(app) = apk::inspect(path)
+        && let Some(level) = app.minimum
+    {
+        if level > 32 {
+            offer_play(
+                h,
+                app,
+                "Local Android 12L supports API 32. The store may offer a compatible version. ",
+            );
+            return;
+        }
+        if s.legacy && level > 30 {
+            let question = format!(
+                "{} requires API {level}. Android 11 supports API 30.\n\nUse Android 12L for this launch?",
+                app.id
+            );
+            if unsafe {
+                MessageBoxW(
+                    h,
+                    wide(&question).as_ptr(),
+                    wide("Choose Android version").as_ptr(),
+                    MB_YESNO | MB_ICONQUESTION,
+                )
+            } != IDYES
+            {
+                return;
+            }
+            s.legacy = false;
+        }
+    }
     let desktop_arg = match &t {
         Target::PlayApp { package, compact } => {
             if !play::valid_package(package) {
@@ -227,6 +295,11 @@ unsafe extern "system" fn events(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                             },
                         ),
                         16 => start(h, Target::ClashPc),
+                        47 => {
+                            if let Some(path) = pick(h, false) {
+                                find_in_play(h, &path)
+                            }
+                        }
                         i @ (40..=43 | 45) => {
                             let package = if i == 45 {
                                 let mut buf = [0u16; 257];
@@ -303,7 +376,7 @@ pub fn show(s: Settings) {
             left: 0,
             top: 0,
             right: scale(574),
-            bottom: scale(613),
+            bottom: scale(653),
         };
         AdjustWindowRect(&mut rect, style, 0);
         let h = CreateWindowExW(
@@ -421,8 +494,8 @@ pub fn show(s: Settings) {
             add(40 + i, label, 22 + i as i32 * 134, 352, 126, 36);
         }
         add(0, "App ID", 22, 404, 55, 26);
-        add(44, "", 81, 401, 165, 27);
-        add(46, "", 79, 399, 169, 31);
+        add(44, "", 81, 401, 326, 27);
+        add(46, "", 79, 399, 330, 31);
         // EM_SETCUEBANNER displays a hint only while the edit control is empty.
         SendMessageW(
             GetDlgItem(h, 44),
@@ -430,14 +503,15 @@ pub fn show(s: Settings) {
             1,
             wide("e.g. org.fossify.math").as_ptr() as isize,
         );
-        add(45, "Open app", 254, 396, 104, 36);
-        add(16, "Clash of Clans (web)", 366, 396, 184, 36);
-        add(99, "From your Android phone", 22, 444, 520, 30);
+        add(45, "Open app", 416, 396, 134, 36);
+        add(47, "Find APK in Play\u{2026}", 22, 439, 259, 36);
+        add(16, "Clash of Clans (web)", 290, 439, 260, 36);
+        add(99, "From your Android phone", 22, 487, 520, 30);
         add(
             0,
             "Use an authorized phone for sign-in. Alt+F toggles full screen.",
             22,
-            478,
+            521,
             535,
             23,
         );
@@ -446,7 +520,7 @@ pub fn show(s: Settings) {
                 20 + i,
                 label,
                 22 + (i as i32 % 3) * 179,
-                510 + (i as i32 / 3) * 48,
+                553 + (i as i32 / 3) * 48,
                 170,
                 39,
             );
