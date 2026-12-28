@@ -70,11 +70,16 @@ fn start(h: HWND, t: Target) {
         legacy: check(3),
         net: check(4),
     };
-    if let Target::GooglePlay { compact } = t {
+    let desktop_arg = match t {
+        Target::TapoPc => Some("--tapo-pc"),
+        Target::GooglePlay { compact } => Some(if compact { "--play-light" } else { "--play" }),
+        _ => None,
+    };
+    if let Some(arg) = desktop_arg {
         // Account services can take a minute to boot. Leave the UI responsive.
         let result = env::current_exe().and_then(|exe| {
             let mut worker = Command::new(exe);
-            worker.arg(if compact { "--play-light" } else { "--play" });
+            worker.arg(arg);
             if s.audio {
                 worker.arg("--sound");
             }
@@ -200,6 +205,7 @@ unsafe extern "system" fn events(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                             },
                         ),
                         16 => start(h, Target::ClashPc),
+                        19 => start(h, Target::TapoPc),
                         i @ 20..=24 => start(h, Target::Phone(i - 20)),
                         _ => {}
                     }
@@ -357,7 +363,8 @@ pub fn show(s: Settings) {
                 }
             }
         }
-        add(99, "Google Play on this PC", 22, 317, 520, 30);
+        add(99, "Google Play on this PC", 22, 317, 330, 30);
+        add(19, "Tapo on PC", 375, 310, 175, 36);
         add(
             0,
             "Optional Android 16 emulator. Local APKs run without starting it.",

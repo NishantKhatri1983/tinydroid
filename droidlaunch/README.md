@@ -9,6 +9,7 @@ Windows x64 launcher written in Rust. The native window uses the Windows message
 - Opening an offline local video starts MX without the optional Chrome and WebView2 helpers for that session. Embedded web pages will be unavailable until you reopen the app normally. The MX catalog, other APKs and network-enabled imports retain their normal web support.
 - Choose **MX Quiet online** to launch Android 12L with networking. Select **Video** in MX, then a show. The regular **MX Quiet** button follows the Allow network setting. Standalone APKs start offline by default.
 - Full screen is on by default. Use F11 or Alt+Enter to toggle the Windows runtime. The video player's expand button switches to landscape. Laptop sound is opt-in at launch. The launcher never adjusts system volume.
+- **Tapo on PC** opens the installed TP-Link Tapo app in the optional Android 16 desktop profile. Install it there first through Google Play or a trusted installation from your own device. This shortcut uses the standard memory profile with Vulkan disabled on a cold start. If the desktop emulator is already running, its existing memory, graphics and audio settings stay active. Complete sign-in and two-step verification inside Tapo. The launcher does not request or store your credentials.
 - The phone buttons use a separate virtual display on one authorized Android device. Sign in on your own device. Alt+F toggles the phone viewer. Its audio option requests capturable playback only. An app may block display mirroring or audio capture. The phone can still produce sound. These shortcuts require the apps to be installed on the phone.
 - TinyDroid runs one instance at a time. Close an existing native window before switching Android versions or launch settings. A native launch ends a live viewer started by this launcher.
 
@@ -46,6 +47,7 @@ The Store and the Google email prompt were verified on a clean test profile. Acc
 DroidLaunch.exe --mx --net
 DroidLaunch.exe --mx --net --sound
 DroidLaunch.exe --window --android11 --home
+DroidLaunch.exe --tapo-pc
 DroidLaunch.exe --phone tapo
 DroidLaunch.exe --play-light
 DroidLaunch.exe --play

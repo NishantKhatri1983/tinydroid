@@ -99,7 +99,22 @@ fn verify_target(adb: &Path, name: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn open_store(adb: &Path, name: &str) -> io::Result<()> {
+#[derive(Clone, Copy)]
+pub enum App {
+    Store,
+    Tapo,
+}
+
+impl App {
+    fn package(self) -> &'static str {
+        match self {
+            Self::Store => "com.android.vending",
+            Self::Tapo => "com.tplink.iot",
+        }
+    }
+}
+
+fn open_app(adb: &Path, name: &str, app: App) -> io::Result<()> {
     verify_target(adb, name)?;
     let result = adb_query(
         adb,
@@ -114,19 +129,28 @@ fn open_store(adb: &Path, name: &str) -> io::Result<()> {
             "-c",
             "android.intent.category.LAUNCHER",
             "-p",
-            "com.android.vending",
+            app.package(),
         ],
     )?;
     if result.contains("Error:") || !result.contains("Starting:") {
-        return Err(err(
-            "Google Play did not open automatically. Open Play Store in the Android window.",
-        ));
+        return Err(err(match app {
+            App::Store => {
+                "Google Play did not open automatically. Open Play Store in the Android window."
+            }
+            App::Tapo => {
+                "Tapo could not open. Install TP-Link Tapo in the desktop Android profile first."
+            }
+        }));
     }
     Ok(())
 }
 
-pub fn launch(audio: bool, compact: bool) -> io::Result<()> {
+pub fn launch(audio: bool, compact: bool, app: App) -> io::Result<()> {
     let mut cmd = desktop(audio, compact)?;
+    if matches!(app, App::Tapo) {
+        // Avoid the Vulkan path that stalled during Tapo onboarding.
+        cmd.args(["-feature", "-Vulkan"]);
+    }
     let adb = adb_path()?;
     // Never use an implicit device, even when the phone is the sole connected target.
     let devices = adb_query(&adb, &["devices"])?;
@@ -134,7 +158,7 @@ pub fn launch(audio: bool, compact: bool) -> io::Result<()> {
         .lines()
         .any(|s| s.split_whitespace().next() == Some(SERIAL))
     {
-        return open_store(&adb, NAME);
+        return open_app(&adb, NAME, app);
     }
     let mut child = cmd.spawn()?;
     let start = std::time::Instant::now();
@@ -156,16 +180,16 @@ pub fn launch(audio: bool, compact: bool) -> io::Result<()> {
             // activity resolves. Let Play services finish initialising first.
             std::thread::sleep(std::time::Duration::from_secs(9));
             for _ in 0..4 {
-                if open_store(&adb, NAME).is_ok() {
+                if open_app(&adb, NAME, app).is_ok() {
                     return Ok(());
                 }
                 std::thread::sleep(std::time::Duration::from_secs(2));
             }
-            return open_store(&adb, NAME);
+            return open_app(&adb, NAME, app);
         }
     }
     Err(err(
-        "Android is taking longer than expected. Open Play Store in its window once startup finishes.",
+        "Android is taking longer than expected. Open the app in its window once startup finishes.",
     ))
 }
 
@@ -198,10 +222,12 @@ mod tests {
         let adb =
             PathBuf::from(env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
         assert!(verify_target(&adb, NAME).is_err());
-        open_store(&adb, "DroidLaunch_Play_36").unwrap();
+        open_app(&adb, "DroidLaunch_Play_36", App::Store).unwrap();
     }
     #[test]
     fn launch_configuration() {
+        assert_eq!(App::Tapo.package(), "com.tplink.iot");
+        assert_eq!(App::Store.package(), "com.android.vending");
         let quiet = options(false, false);
         assert!(!quiet.contains(&"-lowram"));
         let light = options(false, true);
