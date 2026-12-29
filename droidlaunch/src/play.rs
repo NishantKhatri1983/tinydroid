@@ -146,6 +146,7 @@ fn component<'a>(response: &'a str, package: &str) -> io::Result<Option<&'a str>
 pub enum Destination<'a> {
     Store,
     SignIn,
+    GameSettings,
     App(&'a str),
 }
 
@@ -213,11 +214,45 @@ fn started(result: &str) -> bool {
         })
 }
 
+const SERVICES_ACTION: &str = "com.android.settings.action.EXTRA_SETTINGS";
+const GAMES_ACTION: &str = "com.google.android.gms.games.ui.settings.LAUNCH_GAMES_SETTINGS_V2";
+const GMS: &str = "com.google.android.gms";
+
+fn game_settings(adb: &Path, name: &str) -> io::Result<()> {
+    // Games settings closes immediately without an eligible account. Keep
+    // Google's own sign-in and All services screen underneath that activity.
+    let services = adb_query(
+        adb,
+        &["-s", SERIAL, "shell", "am", "start", "-W", "--user", "0", "-a", SERVICES_ACTION, "-p", GMS],
+    )?;
+    if !started(&services) || !services.lines().any(|l| l.trim() == "Status: ok") {
+        return Err(err("Open Android Settings and choose Google, then All services and Play Games."));
+    }
+    // This optional action varies by Play services version. Resolve only in
+    // Google's package. Never inspect the user's accounts or decide eligibility.
+    verify_target(adb, name)?;
+    let found = adb_query(
+        adb,
+        &["-s", SERIAL, "shell", "cmd", "package", "resolve-activity", "--brief", "--user", "0", "-a", GAMES_ACTION, "-p", GMS],
+    )?;
+    if component(&found, GMS)?.is_some() {
+        let result = adb_query(
+            adb,
+            &["-s", SERIAL, "shell", "am", "start", "--user", "0", "-a", GAMES_ACTION, "-p", GMS],
+        )?;
+        if !started(&result) {
+            return Err(err("In Google services, choose All services and look for Play Games."));
+        }
+    }
+    Ok(())
+}
+
 fn open_app(adb: &Path, name: &str, destination: Destination<'_>) -> io::Result<()> {
     verify_target(adb, name)?;
     let target = match destination {
         Destination::Store => "com.android.vending",
         Destination::App(id) => id,
+        Destination::GameSettings => return game_settings(adb, name),
         Destination::SignIn => {
             // Android Settings hands off to the Google account provider. No
             // account listing, credentials or authentication results cross ADB.
@@ -323,25 +358,29 @@ fn launch_on(
     mut cmd: Command,
     destination: Destination<'_>,
 ) -> io::Result<()> {
-    // Never use an implicit device, even when the phone is the sole connected target.
-    let devices = adb_query(adb, &["devices"])?;
-    let exists = devices
-        .lines()
-        .any(|s| s.split_whitespace().next() == Some(SERIAL));
-    // A window may already exist while Android is still booting. Reuse it,
-    // but never send an intent to an unverified emulator or start a duplicate.
-    let mut child = if exists { None } else { Some(cmd.spawn()?) };
+    // A successful name check identifies a running emulator without listing
+    // devices. On a failed probe distinguish a missing device from an occupied
+    // port before starting a new one. Never use an implicit device.
+    let mut verified = verify_target(adb, name);
+    let mut child = if verified.is_ok() {
+        None
+    } else {
+        let devices = adb_query(adb, &["devices"])?;
+        if devices.lines().any(|s| s.split_whitespace().next() == Some(SERIAL)) {
+            return verified;
+        }
+        Some(cmd.spawn()?)
+    };
     let start = std::time::Instant::now();
     while start.elapsed() < std::time::Duration::from_secs(90) {
-        if let Some(process) = &mut child {
-            if process.try_wait()?.is_some_and(|code| !code.success()) {
-                return Err(err(
-                    "Emulator startup failed. Check hardware acceleration and whether the Play device is already open.",
-                ));
-            }
+        if let Some(process) = &mut child
+            && process.try_wait()?.is_some_and(|code| !code.success())
+        {
+            return Err(err(
+                "Emulator startup failed. Check hardware acceleration and whether the Play device is already open.",
+            ));
         }
-        let verified = verify_target(adb, name);
-        if exists && verified.is_err() {
+        if child.is_none() && verified.is_err() {
             return verified;
         }
         if verified.is_ok()
@@ -352,7 +391,7 @@ fn launch_on(
             .is_ok_and(|v| v.trim() == "1")
         {
             // Never retry an account request after a possible handoff.
-            if destination == Destination::SignIn {
+            if matches!(destination, Destination::SignIn | Destination::GameSettings) {
                 wait_for_network(adb, name)?;
                 return open_app(adb, name, destination);
             }
@@ -367,6 +406,7 @@ fn launch_on(
             return open_app(adb, name, destination);
         }
         std::thread::sleep(std::time::Duration::from_millis(1250));
+        verified = verify_target(adb, name);
     }
     Err(err(
         "Android is taking longer than expected. Open the app in its window once startup finishes.",
@@ -402,6 +442,8 @@ mod tests {
         let adb =
             PathBuf::from(env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
         assert!(verify_target(&adb, NAME).is_err());
+        let mismatch = launch_on(&adb, NAME, Command::new("no-cold-boot.exe"), Destination::Store).unwrap_err();
+        assert!(mismatch.to_string().contains("Another emulator"));
         open_app(&adb, "DroidLaunch_Play_36", Destination::Store).unwrap();
     }
     #[test]
@@ -511,6 +553,34 @@ mod tests {
         panic!("The sign-in activity did not settle on the test image");
     }
     #[test]
+    #[ignore = "requires the isolated, signed-out Google Play test emulator"]
+    fn signed_out_game_settings() {
+        assert_eq!(env::var("ADB_SERVER_SOCKET").as_deref(), Ok("tcp:5043"));
+        let adb =
+            PathBuf::from(env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+        let name = "DroidLaunch_Play_36";
+        verify_target(&adb, name).unwrap();
+        assert!(open_app(&adb, NAME, Destination::GameSettings).is_err());
+        launch_on(&adb, name, Command::new("no-cold-boot.exe"), Destination::GameSettings).unwrap();
+        let mut settled = 0;
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let count = adb_query(&adb, &["-s", SERIAL, "shell",
+                "dumpsys activity activities | grep topResumedActivity | grep -c ' com[.]google[.]android[.]gms/.*GoogleSettingsActivity' || true"
+            ]).unwrap();
+            if count.trim() == "1" {
+                settled += 1;
+                if settled == 3 {
+                    return;
+                }
+            } else {
+                settled = 0;
+            }
+        }
+        panic!("Google services did not remain visible on the signed-out test device");
+    }
+
+    #[test]
     fn validate_play_routes() {
         for (_, id) in SHORTCUTS {
             assert!(valid_package(id))
@@ -593,7 +663,9 @@ mod tests {
                         "-s",
                         SERIAL,
                         "shell",
-                        "dumpsys activity activities | grep topResumedActivity",
+                        // Android can have no resumed activity during handoff.
+                        // An empty sample resets the streak, not the test.
+                        "dumpsys activity activities | sed -n '/topResumedActivity/p'",
                     ],
                 )
                 .unwrap();
@@ -608,6 +680,31 @@ mod tests {
             }
             assert_eq!(consecutive, 3, "Expected foreground package {expected}");
         }
+    }
+    #[test]
+    #[ignore = "requires Fossify Calculator on the running isolated Play test device"]
+    fn warm_play_launch() {
+        assert_eq!(env::var("ADB_SERVER_SOCKET").as_deref(), Ok("tcp:5043"));
+        let adb =
+            PathBuf::from(env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+        let name = "DroidLaunch_Play_36";
+        verify_target(&adb, name).unwrap();
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            launch_on(
+                &adb,
+                name,
+                Command::new("no-cold-boot.exe"),
+                Destination::App("org.fossify.math"),
+            )
+            .unwrap();
+            println!("launch_us={}", start.elapsed().as_micros());
+        }
+        let resumed = adb_query(
+            &adb,
+            &["-s", SERIAL, "shell", "dumpsys activity activities | grep topResumedActivity | grep -c ' org[.]fossify[.]math/'"],
+        ).unwrap();
+        assert_eq!(resumed.trim(), "1");
     }
     #[test]
     fn launch_configuration() {

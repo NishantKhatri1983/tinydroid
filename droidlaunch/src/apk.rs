@@ -50,7 +50,7 @@ fn string(pool: &[u8], index: usize) -> Option<String> {
     }
     let bytes: Vec<_> = d
         .get(2..2 + n * 2)?
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|p| (p[1] == 0 && p[0].is_ascii()).then_some(p[0]))
         .collect::<Option<_>>()?;
     String::from_utf8(bytes).ok()

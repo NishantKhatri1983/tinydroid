@@ -165,6 +165,10 @@ fn start(h: HWND, t: Target) {
             },
             None,
         )),
+        Target::GameSettings { compact } => Some((
+            if *compact { "--game-settings-light" } else { "--game-settings" },
+            None,
+        )),
         Target::GooglePlay { compact } => {
             Some((if *compact { "--play-light" } else { "--play" }, None))
         }
@@ -178,7 +182,7 @@ fn start(h: HWND, t: Target) {
             if let Some(id) = package {
                 worker.arg(id);
             }
-            if s.audio && !matches!(t, Target::GoogleAccount { .. }) {
+            if s.audio && !matches!(t, Target::GoogleAccount { .. } | Target::GameSettings { .. }) {
                 worker.arg("--sound");
             }
             worker.creation_flags(0x08000000).spawn()
@@ -313,6 +317,12 @@ unsafe extern "system" fn events(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                             },
                         ),
                         49 => start(h, Target::GamesProfile),
+                        50 => start(
+                            h,
+                            Target::GameSettings {
+                                compact: SendMessageW(GetDlgItem(h, 6), BM_GETCHECK, 0, 0) == 1,
+                            },
+                        ),
                         47 => {
                             if let Some(path) = pick(h, false) {
                                 find_in_play(h, &path)
@@ -526,9 +536,10 @@ pub fn show(s: Settings) {
             wide("e.g. org.fossify.math").as_ptr() as isize,
         );
         add(45, "Open app", 416, 396, 134, 36);
-        add(47, "Find APK in Play\u{2026}", 22, 439, 158, 36);
-        add(49, "Games profile (web)", 188, 439, 173, 36);
-        add(16, "Clash of Clans (web)", 369, 439, 181, 36);
+        add(47, "Find APK in Play\u{2026}", 22, 439, 137, 36);
+        add(50, "Game settings", 165, 439, 126, 36);
+        add(49, "Profile (web)", 297, 439, 116, 36);
+        add(16, "Clash PC (web)", 419, 439, 131, 36);
         add(99, "From your Android phone", 22, 487, 520, 30);
         add(
             0,

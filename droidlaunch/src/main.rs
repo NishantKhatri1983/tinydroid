@@ -54,6 +54,7 @@ enum Target {
     GooglePlay { compact: bool },
     PlayApp { package: String, compact: bool },
     GoogleAccount { compact: bool },
+    GameSettings { compact: bool },
     GamesProfile,
     ClashPc,
 }
@@ -72,37 +73,35 @@ fn adb_path() -> io::Result<PathBuf> {
         .ok_or_else(|| err("Install Android SDK platform tools or set ANDROID_HOME."))
 }
 fn adb_query(adb: &Path, args: &[&str]) -> io::Result<String> {
-    use std::{
-        process::Stdio,
-        time::{Duration, Instant},
-    };
+    use std::{os::windows::io::AsRawHandle, process::Stdio};
+    use windows_sys::Win32::{Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT}, System::Threading::WaitForSingleObject};
     let mut child = Command::new(adb)
         .creation_flags(0x08000000)
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            if !status.success() {
-                return Err(err(
-                    "ADB request failed. Check the Android platform tools and device connection.",
-                ));
-            }
-            let output = child.wait_with_output()?;
-            return String::from_utf8(output.stdout).map_err(|_| err("Invalid response from ADB."));
-        }
-        if start.elapsed() >= Duration::from_secs(4) {
-            // End this query only. Other applications may share the ADB server.
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(err(
-                "ADB did not respond within four seconds. Verify the device connection and try again.",
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(40))
+    // Wait for this process to signal instead of waking up every 40 ms.
+    // SAFETY: child owns the process handle for the entire wait.
+    let wait = unsafe { WaitForSingleObject(child.as_raw_handle(), 4000) };
+    if wait != WAIT_OBJECT_0 {
+        let error = if wait == WAIT_TIMEOUT {
+            err("ADB did not respond within four seconds. Verify the device connection and try again.")
+        } else {
+            io::Error::last_os_error()
+        };
+        // End this query only. Other applications may share the ADB server.
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error);
     }
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        return Err(err(
+            "ADB request failed. Check the Android platform tools and device connection.",
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(|_| err("Invalid response from ADB."))
 }
 fn device(text: &str) -> io::Result<&str> {
     let mut ids = text.lines().filter_map(|line| {
@@ -313,6 +312,7 @@ fn local(base: &Path, t: Target, s: Settings) -> io::Result<Command> {
         Target::Phone(_)
         | Target::GooglePlay { .. }
         | Target::ClashPc
+        | Target::GameSettings { .. }
         | Target::GamesProfile
         | Target::GoogleAccount { .. }
         | Target::PlayApp { .. } => {
@@ -344,6 +344,9 @@ fn run(t: Target, s: Settings) -> io::Result<()> {
         }
         Target::PlayApp { package, compact } => {
             return play::launch(s.audio, compact, play::Destination::App(&package));
+        }
+        Target::GameSettings { compact } => {
+            return play::launch(false, compact, play::Destination::GameSettings);
         }
         Target::ClashPc => return ui::open_games_page(play::CLASH_URL),
         Target::GamesProfile => return ui::open_games_page(play::PROFILE_URL),
@@ -454,6 +457,11 @@ fn main() {
             Some("--google-sign-in" | "--google-sign-in-light") => {
                 target = Some(Target::GoogleAccount {
                     compact: arg == "--google-sign-in-light",
+                })
+            }
+            Some("--game-settings" | "--game-settings-light") => {
+                target = Some(Target::GameSettings {
+                    compact: arg == "--game-settings-light",
                 })
             }
             Some("--games-profile") => target = Some(Target::GamesProfile),
