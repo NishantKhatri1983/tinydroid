@@ -47,6 +47,7 @@ impl Default for Settings {
 enum Target {
     Home,
     Mx,
+    TapoLocal,
     Live,
     File(PathBuf),
     Phone(usize),
@@ -202,7 +203,16 @@ fn video(
 }
 fn local(base: &Path, t: Target, s: Settings) -> io::Result<Command> {
     let live = matches!(t, Target::Live);
-    let data = base.join(if s.legacy { "td30-launch" } else { "td32" });
+    let data = if matches!(t, Target::TapoLocal) {
+        if s.legacy {
+            return Err(err(
+                "Tapo local uses a separate Android 12L profile. Turn off Android 11 first.",
+            ));
+        }
+        base.join("tapo-native")
+    } else {
+        base.join(if s.legacy { "td30-launch" } else { "td32" })
+    };
     let sys = base.join(if s.legacy {
         "runtime/tinydroid-windows/image"
     } else {
@@ -241,6 +251,23 @@ fn local(base: &Path, t: Target, s: Settings) -> io::Result<Command> {
     };
     match t {
         Target::Home => {}
+        Target::TapoLocal => {
+            let installed = format!("/data/app/{}", play::TAPO);
+            let dir = data.join(&installed[1..]);
+            let app = apk::inspect(&dir).map_err(|_| err(
+                "Tapo local needs a trusted installation in tapo-native/data/app/com.tplink.iot. Use Tapo on PC for the separate Google Play profile."
+            ))?;
+            if app.id != play::TAPO || app.minimum.is_some_and(|api| api > 32) {
+                return Err(err(
+                    "The selected installation is not Tapo for Android 12L.",
+                ));
+            }
+            // Login may open a web page. Keep WebView available when networking is enabled.
+            if !s.net {
+                c.env("TINYDROID_BROWSER", "").env("TINYDROID_WEBVIEW2", "");
+            }
+            c.args(["--open", &installed]);
+        }
         Target::Mx | Target::Live => {
             if live {
                 c.args(["--serve", "18372"])
@@ -377,6 +404,7 @@ fn main() {
             Some("--home") => target = Some(Target::Home),
             Some("--mx") => target = Some(Target::Mx),
             Some("--live") => target = Some(Target::Live),
+            Some("--tapo-local") => target = Some(Target::TapoLocal),
             Some("--tapo-pc") => {
                 target = Some(Target::PlayApp {
                     package: play::TAPO.into(),
@@ -626,6 +654,33 @@ mod tests {
             }
         }
         fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn tapo_profile_never_falls_back_to_a_different_installation() {
+        let root = std::env::temp_dir().join(format!("dl-tapo-{}", std::process::id()));
+        let sys = root.join("native32/system");
+        fs::create_dir_all(&sys).unwrap();
+        let settings = Settings::default();
+        assert!(
+            local(&root, Target::TapoLocal, settings)
+                .unwrap_err()
+                .to_string()
+                .contains("trusted installation")
+        );
+        let legacy = Settings {
+            legacy: true,
+            ..settings
+        };
+        assert!(
+            local(&root, Target::TapoLocal, legacy)
+                .unwrap_err()
+                .to_string()
+                .contains("Turn off Android 11")
+        );
+        assert!(!root.join("tapo-native").exists());
+        fs::remove_dir(sys).unwrap();
+        fs::remove_dir(root.join("native32")).unwrap();
+        fs::remove_dir(root).unwrap();
     }
     #[test]
     fn optional_game_budget() {

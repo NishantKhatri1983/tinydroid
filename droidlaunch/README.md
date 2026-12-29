@@ -10,6 +10,7 @@ Windows x64 launcher written in Rust. The native window uses the Windows message
 - Opening an offline local video starts MX without the optional Chrome and WebView2 helpers for that session. Embedded web pages will be unavailable until you reopen the app normally. The MX catalog, other APKs and network-enabled imports retain their normal web support.
 - Choose **MX Quiet online** to launch Android 12L with networking. Select **Video** in MX, then a show. The regular **MX Quiet** button follows the Allow network setting. Standalone APKs start offline by default.
 - Full screen is on by default. Use F11 or Alt+Enter to toggle the Windows runtime. The video player's expand button switches to landscape. Laptop sound is opt-in at launch. The launcher never adjusts system volume.
+- **Tapo local** uses Android 12L with its own data folder. Place a trusted, complete Tapo installation (`base.apk` and all required splits) under `tinydroid-mx-test/tapo-native/data/app/com.tplink.iot/`. The launcher checks the package ID and minimum Android version. These checks do not establish publisher identity. Leave **Android 11** off. Select **Allow network** for sign-in. The profile keeps its own data across launches and does not inherit any accounts from the phone or Google Play. Opening the login activity was verified. A complete sign-in in this lightweight profile is still unverified.
 - **Tapo on PC** opens the installed TP-Link Tapo app in the optional Android 16 desktop profile. Install it there first through Google Play or a trusted installation from your own device. On a cold start, this shortcut disables Vulkan and uses the selected memory profile. If the desktop emulator is already running, its existing memory, graphics and audio settings stay active. Complete sign-in and two-step verification inside Tapo. The launcher does not request or store your credentials.
 - The phone buttons use a separate virtual display on one authorized Android device. Sign in on your own device. Alt+F toggles the phone viewer. Its audio option requests capturable playback only. An app may block display mirroring or audio capture. The phone can still produce sound. These shortcuts require the apps to be installed on the phone.
 - TinyDroid runs one instance at a time. Close an existing native window before switching Android versions or launch settings. A native launch ends a live viewer started by this launcher.
@@ -24,6 +25,7 @@ Build with stable Rust for Windows x64 using `cargo build --release --locked`. R
 | native32 | Locally generated Android 12L image |
 | runtime/tinydroid-windows/image | Optional Android 11 image |
 | td32/data/app/com.mxtech.videoplayer.qt | User-supplied MX Quiet splits |
+| tapo-native/data/app/com.tplink.iot | Optional Tapo base APK and splits in a separate 12L profile |
 | td30-launch | Separate Android 11 storage, created on demand |
 
 For optional phone mode, install the [official Windows scrcpy 5.2 release](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) under DroidLaunch/scrcpy-win64-v5.2, with Android platform tools at `C:\Program Files\Android\platform-tools`. Device selection rejects ambiguous connections. No APKs are installed by the phone buttons. In phone mode, Google Play services remain on the phone. This project does not bundle Google services or handle passwords, OTPs, DRM or device certification.
@@ -74,6 +76,7 @@ DroidLaunch.exe --import "C:\Videos\example.mp4"
 DroidLaunch.exe --mx --net
 DroidLaunch.exe --mx --net --sound
 DroidLaunch.exe --window --android11 --home
+DroidLaunch.exe --tapo-local --net
 DroidLaunch.exe --tapo-pc
 DroidLaunch.exe --phone tapo
 DroidLaunch.exe --google-sign-in

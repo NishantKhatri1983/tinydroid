@@ -280,6 +280,7 @@ unsafe extern "system" fn events(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                         }
                         12 => start(h, Target::Home),
                         13 => start(h, Target::Mx),
+                        18 => start(h, Target::TapoLocal),
                         14 => {
                             let settings = Settings {
                                 net: true,
@@ -476,7 +477,8 @@ pub fn show(s: Settings) {
         add(1, "Full screen", 22, 16, 165, 26);
         add(2, "Laptop sound", 204, 16, 165, 26);
         add(14, "MX Quiet online", 376, 12, 174, 36);
-        add(99, "On this PC", 22, 58, 310, 30);
+        add(99, "On this PC", 22, 58, 165, 30);
+        add(18, "Tapo local", 201, 54, 166, 36);
         add(5, "Keep a video copy", 376, 58, 175, 30);
         add(
             0,
