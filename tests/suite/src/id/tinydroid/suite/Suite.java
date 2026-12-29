@@ -81,6 +81,32 @@ public class Suite extends Activity {
         return all(c.getInputStream());
     }
     void all() {
+        test("ioctl byte counts", () -> {
+            // FileInputStream.available can skip IoBridge on some releases.
+            java.lang.reflect.Method available = Class.forName("libcore.io.IoBridge").getMethod("available", FileDescriptor.class);
+            FileDescriptor[] pipe = android.system.Os.pipe();
+            try {
+                eq(available.invoke(null, pipe[0]), 0);
+                eq(android.system.Os.write(pipe[1], new byte[7], 0, 7), 7);
+                eq(available.invoke(null, pipe[0]), 7);
+                eq(android.system.Os.read(pipe[0], new byte[3], 0, 3), 3);
+                eq(available.invoke(null, pipe[0]), 4);
+                eq(android.system.Os.read(pipe[0], new byte[4], 0, 4), 4);
+                eq(available.invoke(null, pipe[0]), 0);
+            } finally {
+                android.system.Os.close(pipe[0]);
+                android.system.Os.close(pipe[1]);
+            }
+        });
+        test("ioctl on datagram connect", () -> {
+            // Exercises IoBridge.available without needing the external test server.
+            InetAddress local = InetAddress.getByName("127.0.0.1");
+            try (DatagramSocket peer = new DatagramSocket(0, local);
+                 DatagramSocket socket = new DatagramSocket()) {
+                socket.connect(local, peer.getLocalPort());
+                eq(socket.isConnected(), true);
+            }
+        });
         test("radial gradient", () -> {
             // Force nativeCreate via a real Canvas. Android 12 passes two circles
             // even when the caller uses the original single-circle constructor.

@@ -583,7 +583,22 @@ pub fn register(n: &mut Nats) {
         let until = t.wseq;
         Err(nap(vm, on, until))
     });
-    n.n("ioctlInt", |vm, a| { let fd = fd_int(vm, a.r(1)); if a.i(2) != 0x541b { return Ok(0); } match avail(vm, fd) { Ok(n) => { vm.set_field(a.r(3), "value", n as u64); Ok(0) } Err(e) => errno(vm, "ioctl", e) } });
+    // FIONREAD reports queued bytes. Android 11 writes to an Int32Ref,
+    // while Android 12L returns the count and has no third argument.
+    const FIONREAD: i32 = 0x541b;
+    n.n("ioctlInt(Ljava/io/FileDescriptor;I)I", |vm, a| {
+        if a.i(2) != FIONREAD { return Ok(0); }
+        let fd = fd_int(vm, a.r(1));
+        Ok(sys!(vm, "ioctl", avail(vm, fd)) as u64)
+    });
+    n.n("ioctlInt(Ljava/io/FileDescriptor;ILandroid/system/Int32Ref;)I", |vm, a| {
+        if a.i(2) != FIONREAD { return Ok(0); }
+        if a.r(3) == 0 { return err(NPE, "arg == null"); }
+        let fd = fd_int(vm, a.r(1));
+        let n = sys!(vm, "ioctl", avail(vm, fd));
+        vm.set_field(a.r(3), "value", n as u64);
+        Ok(0)
+    });
     n.n("getrlimit", |vm, _| { let c = vm.boot("Landroid/system/StructRlimit;"); let o = vm.heap.new_obj(c); vm.set_field(o, "rlim_cur", 32768); vm.set_field(o, "rlim_max", 32768); Ok(o as u64) });
 
     // ---- android.net.LocalSocket ----
