@@ -31,7 +31,7 @@ pub struct Track {
     player: i32, session: u32, chain: Option<Box<super::effects::Chain>>,
 }
 #[derive(Default)]
-pub struct Audio { pub effects: super::effects::Effects, tracks: Vec<Rc<RefCell<Track>>>, at: u64, session: u32, out: Vec<i16>, /* how loud each kind of sound is: 0 to 1 */ levels: Option<[f32; 12]> }
+pub struct Audio { pub effects: super::effects::Effects, tracks: Vec<Rc<RefCell<Track>>>, at: u64, session: u32, mix: Vec<i32>, out: Vec<i16>, /* how loud each kind of sound is: 0 to 1 */ levels: Option<[f32; 12]> }
 impl Audio {
     /// The file with the volumes is another one.
     pub fn again(&mut self) { self.levels = None; }
@@ -63,6 +63,70 @@ impl Track {
         let get = |p: usize| -> i16 { match self.fmt { 3 => (d[p] as i16 - 128) << 8, 4 => (f32::from_le_bytes(d[p..p + 4].try_into().unwrap()).clamp(-1., 1.) * 32767.) as i16, _ => i16::from_le_bytes([d[p], d[p + 1]]) } };
         for f in 0..d.len() / (n * s) { let l = get(f * n * s); out([l, if n > 1 { get(f * n * s + s) } else { l }]); }
     }
+    fn stream(rate: u32, ch: u32, fmt: u32) -> Self {
+        Track { rate, own_rate: rate, ch: ch.max(1), fmt, cap: usize::MAX, st: St::Stopped, q: VecDeque::new(), fixed: None, at: 0, loops: (0, 0, 0), part: 0., last: [0; 2], before: [0; 2], pos: 0, written: 0, vol: [1.; 2], under: 0, dry: false, marker: 0, period: 0, peer: 0, params: 0, kind: MUSIC, loud: None, player: 0, session: 0, chain: None }
+    }
+    fn render(&mut self, n: usize, level: f32, mix: &mut [i32], say: &mut Vec<(u32, i32)>) {
+        let listening = !mix.is_empty();
+        let step = self.rate as f64 / RATE as f64;
+        let p0 = self.pos;
+        let goal = self.vol.map(|v| v * level);
+        let mut vol = self.loud.replace(goal).unwrap_or(goal);
+        let turn = [(goal[0] - vol[0]) / n as f32, (goal[1] - vol[1]) / n as f32];
+        // Keep effects and fractional resampling in lockstep even when muted.
+        if !listening && self.chain.is_none() && self.fixed.is_none() && step == 1. && self.part == 0. {
+            self.skip_stream(n, say);
+        } else {
+            for k in 0..n {
+                vol[0] += turn[0]; vol[1] += turn[1];
+                self.part += step;
+                while self.part >= 1. {
+                    match self.next() {
+                        Some(v) => { self.before = self.last; self.last = v; self.pos += 1; self.part -= 1.; self.dry = false; }
+                        None => { self.empty(say); break; }
+                    }
+                }
+                // between two samples lies a straight line; at the rate of the output there is nothing between them
+                if self.chain.is_some() {
+                    let f = if step == 1. { 1. } else { self.part as f32 };
+                    let (b, l) = (self.before, self.last);
+                    let v = self.chain.as_mut().unwrap().pass(std::array::from_fn(|c| b[c] as f32 + (l[c] as f32 - b[c] as f32) * f));
+                    if listening { for c in 0..2 { mix[k * 2 + c] += (v[c] * vol[c]) as i32; } }
+                }
+                else if listening && step == 1. { mix[k * 2] += (self.last[0] as f32 * vol[0]) as i32; mix[k * 2 + 1] += (self.last[1] as f32 * vol[1]) as i32; }
+                else if listening { let f = self.part as f32; for c in 0..2 { let (a, b) = (self.before[c] as f32, self.last[c] as f32); mix[k * 2 + c] += ((a + (b - a) * f) * vol[c]) as i32; } }
+                if self.st == St::Stopped { break; }
+            }
+        }
+        let p1 = self.pos;
+        if self.marker != 0 && p0 < self.marker as u64 && p1 >= self.marker as u64 { say.push((self.peer, 3)); }
+        if self.period != 0 && p0 / self.period as u64 != p1 / self.period as u64 { say.push((self.peer, 4)); }
+    }
+    // At native rate the clock consumes one queued frame per output frame.
+    // Preserve the interpolation history for unmute or a later rate change.
+    fn skip_stream(&mut self, n: usize, say: &mut Vec<(u32, i32)>) {
+        let count = n.min(self.q.len());
+        if count != 0 {
+            self.before = if count == 1 { self.last } else { self.q[count - 2] };
+            self.last = self.q[count - 1];
+            self.q.drain(..count);
+            self.pos += count as u64;
+            self.dry = false;
+        }
+        if count < n { self.empty(say); }
+    }
+    fn empty(&mut self, say: &mut Vec<(u32, i32)>) {
+        self.part = 0.;
+        self.last = [0, 0];
+        self.before = [0, 0];
+        if self.st == St::Draining || self.fixed.is_some() {
+            self.st = St::Stopped;
+            say.push((self.peer, 7));
+        } else if !self.dry {
+            self.dry = true;
+            self.under += 1;
+        }
+    }
     fn next(&mut self) -> Option<[i16; 2]> {
         match &self.fixed {
             None => self.q.pop_front(),
@@ -86,50 +150,27 @@ fn advance(vm: &mut Vm) {
     let n = ((now - au.at) as u128 * RATE as u128 / 1_000_000_000) as usize;
     if n == 0 { return; }
     au.at += n as u64 * 1_000_000_000 / RATE as u64;
-    let mut mix = vec![0i32; n * 2];
+    let listening = vm.host.listening();
+    let mix = &mut au.mix;
+    mix.clear();
+    if listening {
+        mix.resize(n * 2, 0);
+    }
     let mut say: Vec<(u32, i32)> = vec![];
     let levels = au.levels.unwrap_or([1.; 12]);
     let fx = au.effects.any();
     for t in &au.tracks {
         let mut t = t.borrow_mut();
         if !matches!(t.st, St::Playing | St::Draining) { continue; }
-        let step = t.rate as f64 / RATE as f64;
         if fx { let s = t.session; au.effects.chain(s, &mut t.chain); } else { t.chain = None; }
-        let p0 = t.pos;
-        let goal = t.vol.map(|v| v * levels[t.kind]);
-        let mut vol = t.loud.replace(goal).unwrap_or(goal);
-        let turn = [(goal[0] - vol[0]) / n as f32, (goal[1] - vol[1]) / n as f32];
-        for k in 0..n {
-            vol[0] += turn[0]; vol[1] += turn[1];
-            t.part += step;
-            while t.part >= 1. {
-                match t.next() {
-                    Some(v) => { t.before = t.last; t.last = v; t.pos += 1; t.part -= 1.; t.dry = false; }
-                    None => {
-                        t.part = 0.; t.last = [0, 0]; t.before = [0, 0];
-                        if t.st == St::Draining || t.fixed.is_some() { t.st = St::Stopped; say.push((t.peer, 7)); } else if !t.dry { t.dry = true; t.under += 1; }
-                        break;
-                    }
-                }
-            }
-            // between two samples lies a straight line; at the rate of the output there is nothing between them
-            if t.chain.is_some() {
-                let f = if step == 1. { 1. } else { t.part as f32 };
-                let (b, l) = (t.before, t.last);
-                let v = t.chain.as_mut().unwrap().pass(std::array::from_fn(|c| b[c] as f32 + (l[c] as f32 - b[c] as f32) * f));
-                for c in 0..2 { mix[k * 2 + c] += (v[c] * vol[c]) as i32; }
-            }
-            else if step == 1. { mix[k * 2] += (t.last[0] as f32 * vol[0]) as i32; mix[k * 2 + 1] += (t.last[1] as f32 * vol[1]) as i32; }
-            else { let f = t.part as f32; for c in 0..2 { let (a, b) = (t.before[c] as f32, t.last[c] as f32); mix[k * 2 + c] += ((a + (b - a) * f) * vol[c]) as i32; } }
-            if t.st == St::Stopped { break; }
-        }
-        let p1 = t.pos;
-        if t.marker != 0 && p0 < t.marker as u64 && p1 >= t.marker as u64 { say.push((t.peer, 3)); }
-        if t.period != 0 && p0 / t.period as u64 != p1 / t.period as u64 { say.push((t.peer, 4)); }
+        let level = levels[t.kind];
+        t.render(n, level, mix, &mut say);
     }
-    if vm.host.listening() {
+    if listening {
         au.out.clear();
         au.out.extend(mix.iter().map(|v| (*v).clamp(-32768, 32767) as i16));
+        // Keep ordinary short buffers, release catch-up allocations after stalls.
+        if mix.capacity() > 8192 { *mix = Vec::new(); }
         let o = std::mem::take(&mut au.out);
         vm.host.audio(&o);
         vm.ext.fw.audio.out = o;
@@ -320,7 +361,7 @@ impl Voice {
     /// `fmt` as in AudioFormat: 2 for 16 bits, 3 for 8 bits, 4 for floats
     pub fn new(vm: &mut Vm, rate: u32, ch: u32, fmt: u32) -> Voice {
         advance(vm);
-        let t = Rc::new(RefCell::new(Track { rate, own_rate: rate, ch: ch.max(1), fmt, cap: usize::MAX, st: St::Stopped, q: VecDeque::new(), fixed: None, at: 0, loops: (0, 0, 0), part: 0., last: [0; 2], before: [0; 2], pos: 0, written: 0, vol: [1.; 2], under: 0, dry: false, marker: 0, period: 0, peer: 0, params: 0, kind: MUSIC, loud: None, player: 0, session: 0, chain: None }));
+        let t = Rc::new(RefCell::new(Track::stream(rate, ch, fmt)));
         vm.ext.fw.audio.tracks.push(t.clone());
         Voice(t)
     }
@@ -347,4 +388,64 @@ impl Voice {
     pub fn volume(&self, l: f32, r: f32) { self.0.borrow_mut().vol = [l, r]; }
     pub fn rate(&self, vm: &mut Vm, r: u32) { advance(vm); self.0.borrow_mut().rate = r; }
     pub fn close(self, vm: &mut Vm) { vm.ext.fw.audio.tracks.retain(|x| !Rc::ptr_eq(x, &self.0)); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stream() -> Track {
+        let mut t = Track::stream(RATE, 2, 2);
+        t.st = St::Playing;
+        t.marker = 3;
+        t.period = 4;
+        t.peer = 42;
+        t
+    }
+
+    #[test]
+    fn muted_stream_matches_mix_through_wrap_underflow_and_unmute() {
+        for rate in [RATE, 44100, 96000] {
+            let (mut muted, mut heard) = (stream(), stream());
+            let (mut left, mut right) = (vec![], vec![]);
+            for t in [&mut muted, &mut heard] {
+                t.rate = rate;
+                t.q.extend((0..8).map(|i| [i, -i]));
+            }
+            for (add, n) in [(0, 6), (6, 1), (0, 7), (0, 3), (0, 1), (5, 2)] {
+                for t in [&mut muted, &mut heard] {
+                    t.q.extend((10..10 + add).map(|i| [i, -i]));
+                }
+                muted.render(n, 0.5, &mut [], &mut left);
+                heard.render(n, 0.5, &mut vec![0; 2 * n], &mut right);
+                assert_eq!(left, right);
+                assert_eq!(muted.q, heard.q);
+                assert_eq!((muted.pos, muted.part, muted.dry, muted.under),
+                           (heard.pos, heard.part, heard.dry, heard.under));
+                assert_eq!((muted.before, muted.last), (heard.before, heard.last));
+            }
+            muted.rate = 32000;
+            heard.rate = 32000;
+            let (mut a, mut b) = ([0; 8], [0; 8]);
+            muted.render(4, 1., &mut a, &mut left);
+            heard.render(4, 1., &mut b, &mut right);
+            assert_eq!(a, b);
+            assert_eq!(left, right);
+        }
+    }
+
+    #[test]
+    fn muted_drain_reports_completion_only_after_the_last_sample() {
+        let mut t = stream();
+        t.st = St::Draining;
+        t.q.extend([[1, -1]; 4]);
+        let mut say = vec![];
+        t.render(4, 1., &mut [], &mut say);
+        assert_eq!(say, [(42, 3), (42, 4)]);
+        assert!(t.st == St::Draining);
+        t.render(1, 1., &mut [], &mut say);
+        assert_eq!(say.last(), Some(&(42, 7)));
+        assert!(t.st == St::Stopped);
+        assert_eq!((t.pos, t.under), (4, 0));
+    }
 }

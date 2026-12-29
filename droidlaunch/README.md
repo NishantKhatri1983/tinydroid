@@ -11,10 +11,26 @@ Windows x64 launcher written in Rust. The native window uses the Windows message
 - Opening an offline local video starts MX without the optional Chrome and WebView2 helpers for that session. Embedded web pages will be unavailable until you reopen the app normally. The MX catalog, other APKs and network-enabled imports retain their normal web support.
 - Choose **MX Quiet online** to launch Android 12L with networking. Select **Video** in MX, then a show. The regular **MX Quiet** button follows the Allow network setting. Standalone APKs start offline by default.
 - Full screen is on by default. Use F11 or Alt+Enter to toggle the Windows runtime. The video player's expand button switches to landscape. Laptop sound is opt-in at launch. The launcher never adjusts system volume.
+- With sound off, the Rust runtime keeps Android's playback clock, markers, underrun counts and effects running. A queued 48 kHz stream with no effects and no fractional position can advance in batches. Other rates still resample. With sound on, the mixer reuses a scratch buffer and drops it after unusually large updates. The retained scratch space is limited to 32 KiB per runtime. Audio decoding and video rendering still run.
 - **Tapo local** uses Android 12L with its own data folder. Place a trusted, complete Tapo installation (`base.apk` and all required splits) under `tinydroid-mx-test/tapo-native/data/app/com.tplink.iot/`. The launcher checks the package ID and minimum Android version. These checks do not establish publisher identity. Leave **Android 11** off. Select **Allow network** for sign-in. The profile keeps its own data across launches and does not inherit any accounts from the phone or Google Play. Opening the login activity was verified. A complete sign-in in this lightweight profile is still unverified.
 - **Tapo on PC** opens the installed TP-Link Tapo app in the optional Android 16 desktop profile. Install it there first through Google Play or a trusted installation from your own device. On a cold start, this shortcut disables Vulkan and uses the selected memory profile. If the desktop emulator is already running, its existing memory, graphics and audio settings stay active. Complete sign-in and two-step verification inside Tapo. The launcher does not request or store your credentials.
 - The phone buttons use a separate virtual display on one authorized Android device. Sign in on your own device. Alt+F toggles the phone viewer. Its audio option requests capturable playback only. An app may block display mirroring or audio capture. The phone can still produce sound. These shortcuts require the apps to be installed on the phone.
 - TinyDroid runs one instance at a time. Close an existing native window before switching Android versions or launch settings. A native launch ends a live viewer started by this launcher.
+
+## Quiet mixer experiment
+
+This branch is for evaluation. The default Windows installation stayed on the previous release. In an isolated optimized Rust loop with 10 ms stereo blocks, 500 seconds of synthetic 48 kHz audio and no effects, the median elapsed time for muted queue consumption and mixing fell from 80.87 ms to 1.15 ms over three runs. That saves about 0.16 ms per second of playback in this component.
+
+The full app measurements did not establish an overall improvement. Each row gives the median of four release runs with an unchanged Android 12L video player, local 960 ? 540 H.264 video with stereo AAC, network off and sound output disabled. The two builds alternated order between pairs. The CPU column covers the Windows runtime process including startup. Peak memory is its working set. The last memory sample came from the runtime before exit.
+
+| Test | Build | CPU seconds | Peak MiB | Last MiB | Screen updates/s |
+|---|---|---:|---:|---:|---:|
+| 11 s, normal scheduling | Previous | 4.61 | 94.8 | 49.9 | 28.45 |
+| 11 s, normal scheduling | Trial | 4.94 | 100.6 | 51.1 | 28.20 |
+| 25 s, same eight logical CPUs | Previous | 5.66 | 95.6 | 53.6 | 28.05 |
+| 25 s, same eight logical CPUs | Trial | 6.39 | 99.4 | 51.6 | 28.00 |
+
+The longer test varied from 3.80 to 6.91 CPU seconds for the previous build and 5.80 to 9.58 for the trial. A separate WAV capture verified a 440 Hz tone on either side of a muted interval. The comparison did not exercise physical speakers.
 
 ## Setup
 
