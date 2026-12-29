@@ -66,6 +66,33 @@ fn places(p: u32, step: u32) -> [usize; 8] { std::array::from_fn(|k| (p.wrapping
 pub unsafe fn some(t: &[u32], mut p: u32, step: u32, out: &mut [u32]) {
     let z = _mm256_setzero_si256();
     let (mut at, more) = eight(p, step);
+    // Scales such as 4:3 and 2:1 repeat their interpolation weights every
+    // eight pixels. Each block needs at most eight consecutive source pixels.
+    let mut out = out;
+    if step <= 0xc000 && step & 0x1fff == 0 && p & 0x100 == 0 && out.len() >= 32 {
+        let ix = _mm256_srli_epi32(eight(p & 0xffff, step).0, 16);
+        let right = _mm256_add_epi32(ix, _mm256_set1_epi32(1));
+        let (fx, fy) = shares(at);
+        // Even fractions fit in seven bits. Use negative weights so that
+        // -128 is representable, then take the magnitude before shifting.
+        let weights = |f| {
+            let w = _mm256_srli_epi16(f, 1);
+            _mm256_or_si256(_mm256_add_epi16(w, _mm256_set1_epi16(128)), _mm256_slli_epi16(_mm256_sub_epi16(z, w), 8))
+        };
+        let (wx, wy) = (weights(fx), weights(fy));
+        let blend = |ab, w| _mm256_srli_epi16(_mm256_abs_epi16(_mm256_maddubs_epi16(ab, w)), 7);
+        while out.len() >= 8 && (p >> 16) as usize + 8 <= t.len() {
+            let src = _mm256_loadu_si256(t.as_ptr().add((p >> 16) as usize).cast());
+            let l = _mm256_permutevar8x32_epi32(src, ix);
+            let r = _mm256_permutevar8x32_epi32(src, right);
+            let x = blend(_mm256_unpacklo_epi8(l, r), wx);
+            let y = blend(_mm256_unpackhi_epi8(l, r), wy);
+            _mm256_storeu_si256(out.as_mut_ptr().cast(), _mm256_packus_epi16(x, y));
+            out = &mut out[8..];
+            p = p.wrapping_add(step * 8);
+        }
+        at = eight(p, step).0;
+    }
     let t = t.as_ptr();
     for o in out.chunks_exact_mut(8) {
         let i = places(p, step);

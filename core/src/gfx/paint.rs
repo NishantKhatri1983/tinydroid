@@ -1160,6 +1160,34 @@ mod tests {
     }    fn dice() -> impl FnMut() -> u64 { let mut r = 0x1234_5678_9abc_def1u64; move || { r ^= r << 13; r ^= r >> 7; r ^= r << 17; r } }
     /// With and without AVX2, both ways
     fn ways(f: impl Fn(&str)) { f("as it comes"); #[cfg(target_arch = "x86_64")] super::super::wide::without(|| f("without AVX2")); }
+    #[test]
+    fn repeating_zoom_matches_scalar_pixels() {
+        let mut next = dice();
+        let src: Vec<u32> = (0..128).map(|i| match i % 5 {
+            0 => 0, 1 => u32::MAX, _ => next() as u32,
+        }).collect();
+        ways(|how| {
+            // Include odd weights and a non-repeating scale for the fallback,
+            // and leave exactly one right neighbour at the end of each slice.
+            for step in [0x2000i64, 0x4000, 0x6000, 0x8000, 0xa000, 0xc000, 0xc001] {
+                for phase in 0..256 {
+                    let start = (phase << 8) + 255;
+                    for n in [31, 32, 40, 63, 112] {
+                        let last = start + step * (n - 1) as i64;
+                        let end = ((last >> 16) + 1) << 16;
+                        let mut out = [0; 112];
+                        pull(&src[..=(end >> 16) as usize], start, end, step, &mut out[..n]);
+                        for (k, &pixel) in out[..n].iter().enumerate() {
+                            let p = start + step * k as i64;
+                            let i = (p >> 16) as usize;
+                            assert_eq!(pixel, mix1(src[i], src[i + 1], (p >> 8 & 255) as u32),
+                                       "{how}: step {step}, phase {phase}, width {n}, pixel {k}");
+                        }
+                    }
+                }
+            }
+        });
+    }
     /// Every width, both ends, many steps: two lines, mixed and picked from, are what one gets pixel by pixel.
     #[test]
     fn stretched_anywhere() {
@@ -1277,7 +1305,7 @@ mod tests {
             let mut next = dice();
             println!("-- {how}");
             let clip = crate::h264::Shot::made(720, 1280, [0, 0, 720, 1280], |p, x, y| (x * 7 + y * 3 + p * 50) as u8);
-            for (what, turn, w) in [("video 720 to 540", 0, 540usize), ("video 720 to 720", 0, 720), ("video, half turned", 2, 540), ("video, turned", 1, 540)] {
+            for (what, turn, w) in [("video 720 to 540", 0, 540usize), ("video 720 to 720", 0, 720), ("video 720 to 960", 0, 960), ("video 720 to 1440", 0, 1440), ("video, half turned", 2, 540), ("video, turned", 1, 540)] {
                 let f = clip.turned(turn);
                 let (sw, sh) = f.seen();
                 let step = (sw as i64 * 65536) / w as i64;
