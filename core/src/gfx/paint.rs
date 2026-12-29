@@ -576,7 +576,7 @@ fn mix_(a: &[u8], b: &[u8], k: u16, half: u16, o: &mut [u8]) { for ((o, a), b) i
 
 // ---- shaders ----
 #[derive(Clone)]
-pub enum Kind { Linear((f32, f32), (f32, f32)), Radial((f32, f32), f32), Sweep((f32, f32)), Image(Rc<Bmp>, u8, u8), Compose(Rc<Shader>, Rc<Shader>, u8) }
+pub enum Kind { Linear((f32, f32), (f32, f32)), Radial((f32, f32), f32), Conical((f32, f32), f32, (f32, f32), f32), Sweep((f32, f32)), Image(Rc<Bmp>, u8, u8), Compose(Rc<Shader>, Rc<Shader>, u8) }
 pub struct Shader { pub kind: Kind, pub local: Matrix, pub lut: Vec<u32>, pub tile: u8 }
 /// 256 premultiplied samples of a colour ramp. What is mixed is premultiplied, too: between white and nothing there is no black.
 pub fn ramp(colors: &[u32], pos: Option<&[f32]>) -> Vec<u32> {
@@ -653,6 +653,27 @@ impl Shader {
                 for (i, o) in out.iter_mut().enumerate() { *o = look(if affine { t0 + st * (x + i as i32) as f32 } else { g(inv.map(px + i as f32, py)) }); }
             }
             Kind::Radial(c, r) => for (i, o) in out.iter_mut().enumerate() { let p = inv.map(px + i as f32, py); *o = look(((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt() / r); },
+            Kind::Conical(start, r0, end, r1) => {
+                // Solve |p - (start + t * delta)| = r0 + t * dr.
+                let (dx, dy, dr) = (end.0 - start.0, end.1 - start.1, r1 - r0);
+                let a = dx * dx + dy * dy - dr * dr;
+                for (i, o) in out.iter_mut().enumerate() {
+                    let p = inv.map(px + i as f32, py);
+                    let (x, y) = (p.0 - start.0, p.1 - start.1);
+                    let b = x * dx + y * dy + r0 * dr;
+                    let c = x * x + y * y - r0 * r0;
+                    let det = b * b - a * c;
+                    if det < 0. { *o = 0; continue; }
+                    let t = if a == 0. {
+                        c / (2. * b)
+                    } else {
+                        let d = det.sqrt().copysign(a);
+                        let t = (b + d) / a;
+                        if r0 + t * dr >= 0. { t } else { (b - d) / a }
+                    };
+                    *o = if t.is_finite() && r0 + t * dr >= 0. { look(t) } else { 0 };
+                }
+            }
             Kind::Sweep(c) => for (i, o) in out.iter_mut().enumerate() { let p = inv.map(px + i as f32, py); let t = (p.1 - c.1).atan2(p.0 - c.0) / std::f32::consts::TAU; *o = look(if t < 0. { t + 1. } else { t }); },
             Kind::Image(b, tx, ty) => {
                 if let (Some(f), true) = (&b.yuv, affine && m[1] == 0. && m[3] == 0. && m[0] > 0.) {

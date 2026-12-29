@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+ <defs>
+ <linearGradient id="tile" x1=".1" y1="0" x2=".8" y2="1"><stop stop-color="#7136D8"/><stop offset="1" stop-color="#281369"/></linearGradient>
+ <linearGradient id="ink" x1=".2" y1=".05" x2=".75" y2="1"><stop stop-color="#EEDFFF"/><stop offset=".5" stop-color="#DBD5FF"/><stop offset="1" stop-color="#A59BFF"/></linearGradient>
+ <linearGradient id="rim" x1=".2" y1="0" x2=".6" y2="1"><stop stop-color="white" stop-opacity=".5"/><stop offset=".5" stop-color="white" stop-opacity=".04"/><stop offset="1" stop-color="#DBD5FF" stop-opacity=".3"/></linearGradient>
+ </defs>
+ <rect x="9" y="13" width="238" height="237" rx="57" fill="#030623" opacity=".42"/>
+ <rect x="9" y="6" width="238" height="238" rx="56" fill="url(#tile)" stroke="url(#rim)" stroke-width="3"/>
+ <path d="M90 95V83a38 38 0 0 1 76 0v12" stroke="#fff" stroke-width="15" fill="none"/>
+ <path fill="url(#ink)" d="M56 98q1-16 18-16h108q17 0 18 16l9 91q2 20-20 20H67q-22 0-20-20z"/>
+ <path fill="#4825AD" d="M105 116q0-9 9-5l49 28q10 6 0 12l-49 28q-9 5-9-5z"/>
+</svg>

@@ -81,6 +81,32 @@ public class Suite extends Activity {
         return all(c.getInputStream());
     }
     void all() {
+        test("radial gradient", () -> {
+            // Force nativeCreate via a real Canvas. Android 12 passes two circles
+            // even when the caller uses the original single-circle constructor.
+            android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(24, 1, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(bitmap);
+            android.graphics.Paint paint = new android.graphics.Paint();
+            android.graphics.Shader.TileMode mode = android.graphics.Shader.TileMode.CLAMP;
+            paint.setShader(new android.graphics.RadialGradient(1.5f, 0.5f, 10f,
+                new int[] { 0xffff0000, 0xff00ff00, 0xff0000ff }, new float[] { 0f, 0.5f, 1f }, mode));
+            canvas.drawPaint(paint);
+            eq(bitmap.getPixel(1, 0), 0xffff0000);
+            eq(android.graphics.Color.green(bitmap.getPixel(6, 0)) >= 253, true);
+            eq(bitmap.getPixel(11, 0), 0xff0000ff);
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                // Use reflection so the suite can still compile against Android 11.
+                paint.setShader(android.graphics.RadialGradient.class.getConstructor(
+                    float.class, float.class, float.class, float.class, float.class, float.class,
+                    long[].class, float[].class, android.graphics.Shader.TileMode.class)
+                    .newInstance(1.5f, 0.5f, 2f, 3.5f, 0.5f, 10f,
+                        new long[] { android.graphics.Color.pack(0xffff0000), android.graphics.Color.pack(0xff0000ff) }, null, mode));
+                canvas.drawPaint(paint);
+                eq(bitmap.getPixel(3, 0), 0xffff0000);
+                eq(bitmap.getPixel(13, 0), 0xff0000ff);
+            }
+            bitmap.recycle();
+        });
         if (prop("debug.tes").equals("few")) World.few(this);
         Read.all(this); Kunci.all(this); Galeri.all(this); Lain.all(this); Answers.all(this); World.all(this); Letters.all(this); Tabel.all(this); Jari.all(this); Kabar.all(this); Buku.all(this); Layanan.all(this); Rakit.all(this); Suara.all(this); Sistem.all(this); Crowd.all(this); Google.all(this); Parts.all(this); Asli.all(this); Simpan.all(this); Putar.all(this); Gambar.all(this); Pembaca.all(this); Rekening.all(this); Ponsel.all(this); Teks.all(this); Tahan.all(this); Kebal.all(this);
         test("keys", () -> {

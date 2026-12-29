@@ -77,6 +77,7 @@ impl H {
         match &s.kind {
             super::paint::Kind::Linear(a, b) => { self.n(1).f(a.0).f(a.1).f(b.0).f(b.1); }
             super::paint::Kind::Radial(a, r) => { self.n(2).f(a.0).f(a.1).f(*r); }
+            super::paint::Kind::Conical(a, r, b, s) => { self.n(6).f(a.0).f(a.1).f(*r).f(b.0).f(b.1).f(*s); }
             super::paint::Kind::Sweep(a) => { self.n(3).f(a.0).f(a.1); }
             super::paint::Kind::Image(b, x, y) => { self.n(4).bmp(b).n((*x as u64) << 8 | *y as u64); }
             super::paint::Kind::Compose(a, b, m) => { self.n(5).shader(a).shader(b).n(*m as u64); }

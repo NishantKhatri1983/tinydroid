@@ -217,8 +217,16 @@ fn local(base: &Path, t: Target, s: Settings) -> io::Result<Command> {
     } else {
         "native32"
     });
-    if !sys.join("system").is_dir() {
-        return Err(err("Android image missing. Check the runtime folder."));
+    let system = sys.join("system");
+    match system.metadata() {
+        Ok(info) if info.is_dir() => {}
+        Ok(_) => return Err(err(&format!("Expected an Android system folder at {}", system.display()))),
+        Err(e) => {
+            return Err(io::Error::new(
+                e.kind(),
+                format!("Cannot open the Android system folder {}. {e}", system.display()),
+            ));
+        }
     }
     let mut c = Command::new(base.join("source/target/release/tinydroid.exe"));
     c.current_dir(base)

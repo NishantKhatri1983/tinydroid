@@ -28,6 +28,20 @@ pub fn color_long(c: i64) -> u32 {
     let [r, g, b, a] = space::long(c).map(|v| (v.clamp(0., 1.) * 255. + 0.5) as u32);
     a << 24 | r << 16 | g << 8 | b
 }
+fn radial_args(a: A, two_circles: bool) -> (Kind, Ref, Ref, u8) {
+    let (start, radius) = ((a.f(2), a.f(3)), a.f(4));
+    if !two_circles {
+        return (Kind::Radial(start, radius), a.r(5), a.r(6), a.i(7) as u8);
+    }
+    let (end, outer) = ((a.f(5), a.f(6)), a.f(7));
+    let kind = if start == end && radius == 0. {
+        Kind::Radial(end, outer)
+    } else {
+        Kind::Conical(start, radius, end, outer)
+    };
+    (kind, a.r(8), a.r(9), a.i(10) as u8)
+}
+
 fn far(vm: &Vm, r: Ref) -> Vec<f32> { (0..vm.heap.len(r)).map(|i| f32::from_bits(vm.heap.r32(r, 8 + i * 4))).collect() }
 fn fset(vm: &Vm, r: Ref, i: u32, v: f32) { vm.heap.w32(r, 8 + i * 4, v.to_bits()) }
 fn rectf(vm: &Vm, r: Ref) -> Rect { let g = |n: &str| f32::from_bits(vm.get_field(r, n) as u32); Rect::new(g("left"), g("top"), g("right"), g("bottom")) }
@@ -654,7 +668,16 @@ pub fn register(n: &mut Nats) {
     n.class("Landroid/graphics/LinearGradient;");
     n.n("nativeCreate", |vm, a| Ok(crate::shared(Rc::new(Shader { kind: Kind::Linear((a.f(3), a.f(4)), (a.f(5), a.f(6))), local: omx(a.j(1)), lut: cols(vm, a.r(7), a.r(8)), tile: a.i(9) as u8 }))));
     n.class("Landroid/graphics/RadialGradient;");
-    n.n("nativeCreate", |vm, a| Ok(crate::shared(Rc::new(Shader { kind: Kind::Radial((a.f(2), a.f(3)), a.f(4)), local: omx(a.j(0)), lut: cols(vm, a.r(5), a.r(6)), tile: a.i(7) as u8 }))));
+    // Android 12 added a second circle before the arrays. Dispatch by the
+    // exact descriptor so a coordinate can never be read as a colour array.
+    n.n("nativeCreate(JFFF[J[FIJ)J", |vm, a| {
+        let (kind, colors, stops, tile) = radial_args(a, false);
+        Ok(crate::shared(Rc::new(Shader { kind, local: omx(a.j(0)), lut: cols(vm, colors, stops), tile })))
+    });
+    n.n("nativeCreate(JFFFFFF[J[FIJ)J", |vm, a| {
+        let (kind, colors, stops, tile) = radial_args(a, true);
+        Ok(crate::shared(Rc::new(Shader { kind, local: omx(a.j(0)), lut: cols(vm, colors, stops), tile })))
+    });
     n.class("Landroid/graphics/SweepGradient;");
     n.n("nativeCreate", |vm, a| Ok(crate::shared(Rc::new(Shader { kind: Kind::Sweep((a.f(2), a.f(3))), local: omx(a.j(0)), lut: cols(vm, a.r(4), a.r(5)), tile: 0 }))));
     n.class("Landroid/graphics/BitmapShader;");

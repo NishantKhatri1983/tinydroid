@@ -388,7 +388,21 @@ pub fn show(s: Settings) {
         let scale = |x: i32| x * GetDpiForSystem() as i32 / 96;
         let instance = GetModuleHandleW(null());
         let class = wide("DroidLaunchWindow");
+        let icon = env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(|dir| dir.join("icons/DroidLaunch.ico")))
+            .map_or(null_mut(), |path| {
+                LoadImageW(
+                    null_mut(),
+                    wide(&path.to_string_lossy()).as_ptr(),
+                    IMAGE_ICON,
+                    0,
+                    0,
+                    LR_LOADFROMFILE | LR_DEFAULTSIZE,
+                )
+            });
         let wc = WNDCLASSW {
+            hIcon: icon,
             lpfnWndProc: Some(events),
             hInstance: instance,
             lpszClassName: class.as_ptr(),
@@ -570,5 +584,8 @@ pub fn show(s: Settings) {
         }
         DeleteObject(normal);
         DeleteObject(title);
+        if !icon.is_null() && UnregisterClassW(class.as_ptr(), instance) != 0 {
+            DestroyIcon(icon);
+        }
     }
 }

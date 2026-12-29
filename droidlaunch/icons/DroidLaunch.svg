@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+ <defs>
+ <linearGradient id="tile" x1=".1" y1="0" x2=".8" y2="1"><stop stop-color="#19366B"/><stop offset="1" stop-color="#080C27"/></linearGradient>
+ <linearGradient id="ink" x1=".2" y1=".05" x2=".75" y2="1"><stop stop-color="#80FFE2"/><stop offset=".5" stop-color="#18D3FC"/><stop offset="1" stop-color="#4664FF"/></linearGradient>
+ <linearGradient id="rim" x1=".2" y1="0" x2=".6" y2="1"><stop stop-color="white" stop-opacity=".5"/><stop offset=".5" stop-color="white" stop-opacity=".04"/><stop offset="1" stop-color="#18D3FC" stop-opacity=".3"/></linearGradient>
+ </defs>
+ <rect x="9" y="13" width="238" height="237" rx="57" fill="#030623" opacity=".42"/>
+ <rect x="9" y="6" width="238" height="238" rx="56" fill="url(#tile)" stroke="url(#rim)" stroke-width="3"/>
+ <path fill="url(#ink)" d="M66 43h63a82 82 0 0 1 0 164H46l19-34h64a48 48 0 0 0 0-96H46z"/>
+ <path fill="#82FFE5" d="M66 43h63q16 0 30 6L91 77H46z"/>
+ <path fill="#727DFF" d="M65 173h64q11 0 20-4l-49 38H46z"/>
+ <path fill="#FFF" d="M86 96q0-9 8-5l57 29q9 5 0 10l-57 30q-8 4-8-5z"/>
+ <path fill="#39DBFF" d="M49 109h21l-14 27H35z"/>
+</svg>
