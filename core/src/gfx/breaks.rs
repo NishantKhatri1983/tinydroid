@@ -392,11 +392,7 @@ impl Para<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn data(p: &str, name: &str) -> &'static [u8] {
-        let dir = format!("{p}/apex/com.android.i18n/etc/icu");
-        let version = if std::path::Path::new(&dir).join("icudt68l.dat").is_file() { 68 } else { 66 };
-        Box::leak(std::fs::read(format!("{dir}/{name}{version}l.dat")).unwrap().into_boxed_slice())
-    }
+    use crate::uchar::test_data as data;
     /// Needs a system image: TINYDROID_SYS=<image>
     fn rules(n: &str) -> Option<Rules> {
         let p = std::env::var("TINYDROID_SYS").ok()?;

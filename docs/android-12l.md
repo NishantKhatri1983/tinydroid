@@ -8,6 +8,8 @@ The VM loads the Android 12L boot classes and framework resources from Google's 
 
 The Rust host handles frame scheduling, display lists, shared graphics surfaces, input channels, font access, time zones and runtime properties. The Java service adapter still implements Android framework interfaces. The unmodified Java build remains available for API 30. The adapter patch applies only to a temporary copy during image generation.
 
+The image builder generates `system/framework/words.arsc` from the matching Android 12L framework. TinyDroid loads this secondary table on demand for system labels in additional languages. It retains the original shared string indices and the second Android 12L resource package. App translations still depend on which language splits the app provides.
+
 ## Local build
 
 Use Python 3.11+, Git, a JDK with support for compiling Java 8, Android SDK build tools 36, platform 34 for supplementary public Java types, and Rust. Install `dissect.extfs==3.15` in a local Python environment. Obtain the following AOSP ATD SDK packages through the Android SDK under the applicable SDK terms. Keep the original archives for the builder.
@@ -21,6 +23,7 @@ Start from a complete TinyDroid 0.11.1 image directory. The builder verifies bot
 python tools/dev/api32.py ../arm64-v8a-32_r01.zip ../x86_64-30_r02.zip ../runtime/tinydroid-windows/image "$env:ANDROID_HOME/build-tools/36.0.0/lib/d8.jar" "$env:ANDROID_HOME/platforms/android-34/android.jar" ../image-12l
 cargo build --release --locked --no-default-features -p tinydroid
 $env:TINYDROID_SYS = (Resolve-Path ../image-12l).Path
+cargo test --profile quick --locked --no-default-features -p tinydroid-core --lib -- --test-threads=2
 cargo test --profile quick --locked -p tinydroid --test framework -- --ignored
 .\target\release\tinydroid.exe --sys ../image-12l --data ../storage-12l --offline --no-adb
 ```

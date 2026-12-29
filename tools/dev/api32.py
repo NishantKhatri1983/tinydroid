@@ -146,6 +146,7 @@ def build(args, tmp):
                     out.writestr(n, z.read(n))
     shutil.copyfile(tmp / 'org.apache.http.legacy.jar', fw / 'org.apache.http.legacy.jar')
     mkimage.prune_apk(tmp / 'framework-res.apk', fw / 'framework-res.apk', ['en', 'in'], 320, 480)
+    subprocess.run([sys.executable, TOOLS / 'words.py', image], check=True)
     # Only import framework version properties. Device identity and native ABI belong to TinyDroid.
     prop = image / 'system/build.prop'
     versions = dict(l.split('=', 1) for l in (tmp / 'build.prop').read_text().splitlines()

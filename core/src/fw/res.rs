@@ -635,6 +635,7 @@ mod tests {
         let any = b"\0\0\0\0"; let no = b"\0\0";
         for (want, copy, cancel) in [
             (c(b"en", b"US", any), "Copy", "Cancel"), (c(b"in", b"ID", any), "Salin", "Batal"), (c(b"de", b"AT", any), "Kopieren", "Abbrechen"), (c(b"zh", b"MO", any), "複製", "取消"), (c(b"zh", b"CN", any), "复制", "取消"),
+            (c(b"hi", b"IN", any), "कॉपी करें", "रद्द करें"),
             (c(b"iw", b"IL", any), "העתקה", "ביטול"), (c(b"sr", no, b"Latn"), "Kopiraj", "Otkaži"), (c(b"sr", b"RS", any), "Копирај", "Откажи"), (c(b"yo", b"NG", any), "Copy", "Cancel"),
         ] {
             a.cfg = want; a.invalidate();

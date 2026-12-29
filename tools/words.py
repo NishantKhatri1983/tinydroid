@@ -55,7 +55,8 @@ def build(image, src):
     from mkimage import Pool, u16, u32
     fw = os.path.join(image, 'system/framework'); d = zipfile.ZipFile(os.path.join(fw, 'framework-res.apk')).read('resources.arsc')
     pool = Pool(d, 12); o = 12 + pool.size
-    assert u32(d, 8) == 1 and u16(d, o) == 0x200
+    packages = u32(d, 8)
+    assert packages >= 1 and u16(d, o) == 0x200 and u32(d, o + 8) == 1
     hs, end = u16(d, o + 2), o + u32(d, o + 4)
     types, keys = Pool(d, o + u32(d, o + 268)), Pool(d, o + u32(d, o + 276))
     kind = {types.text(i): i + 1 for i in range(types.n)}; key = {keys.text(i): i for i in range(keys.n)}
@@ -109,7 +110,11 @@ def build(image, src):
     for i, e in sorted(last.items(), key=lambda x: x[1]): out += d[p:e] + b''.join(new.get(i, [])); p = e
     out += d[p:end]
     h = bytearray(d[o:o + hs]); struct.pack_into('<I', h, 4, hs + len(out))
-    r = struct.pack('<HHII', 2, 12, 12 + len(got) + len(h) + len(out), 1) + got + bytes(h) + out
+    # Android 12L carries an extra package chunk after the main framework.
+    # The shared string pool kept every old index. Keep these chunks unchanged.
+    suffix = d[end:]
+    body = got + bytes(h) + out + suffix
+    r = struct.pack('<HHII', 2, 12, 12 + len(body), packages) + body
     f = os.path.join(fw, 'words.arsc')
     if not os.path.exists(f) or open(f, 'rb').read() != r: open(f + '.new', 'wb').write(r); os.replace(f + '.new', f)
     print(f'words.arsc: {len(r) >> 10} KiB, {len(langs)} languages')

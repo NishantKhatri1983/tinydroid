@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn bundles() {
         let Ok(p) = std::env::var("TINYDROID_SYS") else { return };
-        let of = |n: &str| -> &'static [u8] { Box::leak(std::fs::read(format!("{p}/apex/com.android.i18n/etc/icu/{n}66l.dat")).unwrap().into_boxed_slice()) };
+        let of = |n: &str| -> &'static [u8] { crate::uchar::test_data(&p, n) };
         let d = Data::of(of("icudt"), Some(of("world")));
         let say = |n: &str, dir: &str, p: &str| Chain::open(d, dir, n, "en").text(p);
         for (n, dir, p, w) in [("en", "region/", "Countries/US", "United States"), ("id_ID", "region/", "Countries/NL", "Belanda"), ("en", "lang/", "Languages/ar", "Arabic"), ("id", "lang/", "Scripts/Latn", "Latin"), ("de_AT", "region/", "Countries/US", "Vereinigte Staaten"),
