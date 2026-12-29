@@ -177,7 +177,8 @@ def services(image, tmp, d8, android):
     env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(tmp.resolve()))
     subprocess.run(['git', 'apply', '--no-index', TOOLS / 'dev/api32-services.patch'],
                    cwd=tree, env=env, check=True)
-    sources = sorted(str(f) for f in tree.rglob('*.java') if f.name != 'Keys.java')
+    shutil.copyfile(TOOLS / 'dev/api32/Keys.java', tree / 'java/tinydroid/Keys.java')
+    sources = sorted(str(f) for f in tree.rglob('*.java'))
     subprocess.run(['javac', '-encoding', 'UTF-8', '-nowarn', '-g:source,lines', '--release', '8',
                     '-cp', os.pathsep.join(map(str, [stubs, android])), '-d', classes, *sources], check=True)
     jar = tmp / 'services.jar'

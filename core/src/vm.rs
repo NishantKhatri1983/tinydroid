@@ -379,6 +379,8 @@ pub trait Host {
     fn net_count(&mut self) -> [u64; 4] { [0; 4] }
     /// What is kept about accounts, where no app gets to: `put` is written, without it what is there comes back. None: nothing, or no place for it
     fn vault(&mut self, _name: &str, _put: Option<&[u8]>) -> Option<Vec<u8>> { None }
+    /// Seal or open a software Keystore record. Never fall back to cleartext.
+    fn key_record(&mut self, _pkg: &str, _open: bool, _data: &[u8]) -> Option<Vec<u8>> { None }
     /// Another number for each program: what one has translated is nothing for the other. None: nothing is kept
     fn build(&self) -> Option<u64> { None }
     /// Files with code in the same place. What comes back is how long the file is that was mapped; None: it did not work

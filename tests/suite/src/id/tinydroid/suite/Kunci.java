@@ -50,17 +50,71 @@ class Kunci {
             try { g = KeyGenerator.getInstance("AES", "AndroidKeyStore"); g.init(new KeyGenParameterSpec.Builder("auth", 3).setBlockModes("GCM").setEncryptionPaddings("NoPadding").setUserAuthenticationRequired(true).build()); eq(1, 2); } catch (InvalidAlgorithmParameterException e) { }
             for (String n : new String[] { "cbc", "mac", "own" }) k.deleteEntry(n);
         });
+        s.test("keystore: replacing an alias invalidates previous handles", () -> {
+            KeyStore k = store();
+            KeyGenerator g = KeyGenerator.getInstance("AES", "AndroidKeyStore");
+            g.init(new KeyGenParameterSpec.Builder("replace", 3).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
+            SecretKey old = g.generateKey();
+            SecretKey current = g.generateKey();
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE, current);
+            eq(c.doFinal(M).length, M.length + 16);
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                try { c.init(Cipher.ENCRYPT_MODE, old); eq(1, 2); } catch (InvalidKeyException expected) { }
+            }
+            k.deleteEntry("replace");
+        });
+        // Use the two phases in separate processes with the same test data folder.
+        if (!Suite.prop("debug.key.phase").isEmpty()) s.test("key persistence", () -> {
+            KeyStore k = store();
+            Mac m = Mac.getInstance("HmacSHA256");
+            android.content.SharedPreferences state = s.getSharedPreferences("test-key", 0);
+            if (Suite.prop("debug.key.phase").equals("write")) {
+                KeyGenerator g = KeyGenerator.getInstance("HmacSHA256", "AndroidKeyStore");
+                g.init(new KeyGenParameterSpec.Builder("persistent", KeyProperties.PURPOSE_SIGN).build());
+                m.init(g.generateKey());
+                eq(state.edit().putString("expected", Suite.hex(m.doFinal(M))).commit(), true);
+            } else {
+                m.init(k.getKey("persistent", null));
+                eq(Suite.hex(m.doFinal(M)), state.getString("expected", ""));
+                k.deleteEntry("persistent");
+                eq(state.edit().clear().commit(), true);
+            }
+        });
+        if (android.os.Build.VERSION.SDK_INT >= 31) s.test("keystore: encryption only", () -> {
+            KeyStore k = store();
+            KeyPairGenerator g = KeyPairGenerator.getInstance("RSA", "AndroidKeyStore");
+            g.initialize(new KeyGenParameterSpec.Builder("only", KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setKeySize(2048).setEncryptionPaddings("OAEPPadding").setDigests("SHA-256", "SHA-1").build());
+            KeyPair p = g.generateKeyPair();
+            java.security.cert.Certificate cert = k.getCertificate("only");
+            eq(cert.getPublicKey(), p.getPublic());
+            try { cert.verify(p.getPublic()); eq(1, 2); } catch (GeneralSecurityException expected) { }
+            PrivateKey privateKey = (PrivateKey) k.getKey("only", null);
+            try {
+                Signature sig = Signature.getInstance("SHA256withRSA");
+                sig.initSign(privateKey); sig.update(M); sig.sign(); eq(1, 2);
+            } catch (InvalidKeyException expected) { }
+            Cipher c = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
+            OAEPParameterSpec spec = new OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA1, PSource.PSpecified.DEFAULT);
+            c.init(Cipher.ENCRYPT_MODE, cert.getPublicKey(), spec);
+            byte[] sealed = c.doFinal(M);
+            c.init(Cipher.DECRYPT_MODE, privateKey, spec);
+            eq(Arrays.equals(c.doFinal(sealed), M), true);
+            k.deleteEntry("only");
+        });
         s.test("keystore: key pairs", () -> {
             KeyStore k = store();
             KeyPairGenerator g = KeyPairGenerator.getInstance("EC", "AndroidKeyStore");
-            g.initialize(new KeyGenParameterSpec.Builder("ec", KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY).setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1")).setDigests("SHA-256", "NONE").build());
+            KeyGenParameterSpec ecSpec = new KeyGenParameterSpec.Builder("ec", KeyProperties.PURPOSE_SIGN | KeyProperties.PURPOSE_VERIFY).setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1")).setDigests("SHA-256", "NONE").build();
+            g.initialize(ecSpec);
             KeyPair p = g.generateKeyPair(); eq(p.getPrivate().getEncoded(), null); eq(((ECKey) p.getPrivate()).getParams().getCurve().getField().getFieldSize(), 256);
             PrivateKey q = (PrivateKey) store().getKey("ec", null); PublicKey o = store().getCertificate("ec").getPublicKey(); eq(o, p.getPublic());
             Signature s1 = Signature.getInstance("SHA256withECDSA"); s1.initSign(q); s1.update(M); byte[] x = s1.sign();
             PublicKey plain = KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(o.getEncoded()));
             for (PublicKey v : new PublicKey[] { plain, p.getPublic() }) { s1 = Signature.getInstance("SHA256withECDSA"); s1.initVerify(v); s1.update(M); eq(s1.verify(x), true); s1.initVerify(v); s1.update(M, 1, 5); eq(s1.verify(x), false); }
             try { s1 = Signature.getInstance("SHA512withECDSA"); s1.initSign(q); s1.update(M); s1.sign(); eq(1, 2); } catch (InvalidKeyException e) { }
-            store().getCertificate("ec").verify(o); eq(((java.security.cert.X509Certificate) k.getCertificate("ec")).getSubjectDN().getName(), "CN=fake");
+            store().getCertificate("ec").verify(o); eq(((java.security.cert.X509Certificate) k.getCertificate("ec")).getSubjectDN().getName(), ecSpec.getCertificateSubject().getName());
             try { g.initialize(new KeyGenParameterSpec.Builder("att", KeyProperties.PURPOSE_SIGN).setDigests("SHA-256").setAttestationChallenge(new byte[16]).build()); g.generateKeyPair(); eq(1, 2); } catch (ProviderException e) { } eq(k.containsAlias("att"), false);
             // brought from outside, with a certificate
             KeyStore.PrivateKeyEntry e0 = (KeyStore.PrivateKeyEntry) k.getEntry("ec", null); KeyPairGenerator h = KeyPairGenerator.getInstance("EC"); h.initialize(new ECGenParameterSpec("secp256r1")); KeyPair own = h.generateKeyPair();

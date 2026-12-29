@@ -408,7 +408,7 @@ index 3ce8df7..e6a10f0 100644
              case "batteryproperties": return Sys.implement(Misc.Batt.class);
              case "notification": return Sys.implement(Notes.class);
 -            case "android.security.keystore": return Sys.implement(Keys.class);
-+            case "android.security.keystore": return null; // 12L uses Keystore2
++            case "android.system.keystore2.IKeystoreService/default": return new Keys();
 +            case "game": return Sys.implement(Games.class);
 +            case "legacy_permission": return Sys.implement(Legacy.class);
              case "auth": return Sys.implement(Small.Auth.class);

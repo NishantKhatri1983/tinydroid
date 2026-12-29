@@ -379,22 +379,40 @@ pub fn log_to(p: &str, what: &str) {
 pub fn random(b: &mut [u8]) { fs::touch(b.as_ptr(), b.len()); unsafe { BCryptGenRandom(0, b.as_mut_ptr(), b.len() as u32, 2); } }
 #[repr(C)] struct Blob { n: u32, p: *mut u8 }
 /// Windows seals something so that only programs of this user on this computer open it, without asking him.
-fn crypt(name: &std::ffi::CStr, b: &[u8]) -> Option<Vec<u8>> {
+fn crypt(name: &std::ffi::CStr, b: &[u8], context: &[u8]) -> Option<Vec<u8>> {
     let (f, free) = (far("crypt32.dll", name), far("kernel32.dll", c"LocalFree"));
     if f == 0 || free == 0 || b.is_empty() { return None; }
-    let (mut b, mut k) = (b.to_vec(), b"Tinydroid".to_vec());
-    let (i, e, mut o) = (Blob { n: b.len() as u32, p: b.as_mut_ptr() }, Blob { n: k.len() as u32, p: k.as_mut_ptr() }, Blob { n: 0, p: std::ptr::null_mut() });
+    let k = context;
+    let (i, e, mut o) = (Blob { n: b.len() as u32, p: b.as_ptr().cast_mut() }, Blob { n: k.len() as u32, p: k.as_ptr().cast_mut() }, Blob { n: 0, p: std::ptr::null_mut() });
     unsafe {
         let f: unsafe extern "system" fn(*const Blob, usize, *const Blob, usize, usize, u32, *mut Blob) -> i32 = std::mem::transmute(f);
         let free: unsafe extern "system" fn(*mut u8) -> usize = std::mem::transmute(free);
         if f(&i, 0, &e, 0, 0, 1, &mut o) == 0 || o.p.is_null() { return None; }
         let v = std::slice::from_raw_parts(o.p, o.n as usize).to_vec();
+        for i in 0..o.n as usize { o.p.add(i).write_volatile(0); }
         free(o.p);
         Some(v)
     }
 }
-pub fn seal(b: &[u8]) -> Option<Vec<u8>> { crypt(c"CryptProtectData", b) }
-pub fn unseal(b: &[u8]) -> Option<Vec<u8>> { crypt(c"CryptUnprotectData", b) }
+pub fn seal(b: &[u8]) -> Option<Vec<u8>> { crypt(c"CryptProtectData", b, b"Tinydroid") }
+pub fn unseal(b: &[u8]) -> Option<Vec<u8>> { crypt(c"CryptUnprotectData", b, b"Tinydroid") }
+/// Separate app keys from both the accounts vault and other Android packages.
+pub fn key_record(pkg: &str, open: bool, data: &[u8]) -> Option<Vec<u8>> {
+    if pkg.is_empty() { return None; }
+    let context = format!("Tinydroid/keystore2/{pkg}");
+    crypt(if open { c"CryptUnprotectData" } else { c"CryptProtectData" }, data, context.as_bytes())
+}
+#[test]
+fn package_key_records() {
+    let plain = b"test-only keystore record";
+    let mut blob = key_record("example.one", false, plain).unwrap();
+    assert_ne!(blob, plain);
+    assert_eq!(key_record("example.one", true, &blob).unwrap(), plain);
+    assert!(key_record("example.two", true, &blob).is_none());
+    assert!(unseal(&blob).is_none());
+    blob[0] ^= 1;
+    assert!(key_record("example.one", true, &blob).is_none());
+}
 pub fn private(p: &str, b: &[u8]) -> std::io::Result<()> { std::fs::write(p, b) }
 pub fn forget(d: &[u8]) { if !mem::is_file(d) { return; } let a = (d.as_ptr() as usize + 4095) & !4095; let e = (d.as_ptr() as usize + d.len()) & !4095; if e > a { mem::discard(a, e - a); } }
 fn counters() -> Counters {

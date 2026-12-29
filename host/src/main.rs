@@ -118,6 +118,10 @@ impl Host for H {
     fn net_quiet(&mut self) -> u64 { self.net.quiet() }
     fn net_count(&mut self) -> [u64; 4] { self.net.count }
     fn vault(&mut self, name: &str, put: Option<&[u8]>) -> Option<Vec<u8>> { vault::keep(&self.data, name, put) }
+    #[cfg(windows)]
+    fn key_record(&mut self, pkg: &str, open: bool, data: &[u8]) -> Option<Vec<u8>> {
+        os::key_record(pkg, open, data)
+    }
     fn build(&self) -> Option<u64> { vault::program() }
     #[cfg(target_arch = "x86_64")]
     fn shelf(&mut self, name: &str, what: tinydroid_core::dj::kept::Shelf) -> Option<usize> { vault::shelf(&self.data, &mut self.shelf, name, what) }

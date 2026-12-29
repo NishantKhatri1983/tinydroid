@@ -75,6 +75,25 @@ The 12L service adapter includes the extended input-device constructor and conne
 
 For a manual regression check, use a fresh device profile with the unchanged five splits, enable networking and open the app's Video tab. During testing the catalog loaded, a free episode played and the seek bar moved to a new scene in landscape. Pressing Back should return to the catalog without a missing keyboard map or an exception while unregistering a network callback. Availability depends on the provider and region. No account was used.
 
+## Android 12L software Keystore
+
+Build the Windows runtime and the API 32 image together. The 12L image uses the framework's Keystore2 providers and Binder interfaces. The Java service adapter shares Conscrypt operations with Android 11. The Windows Rust host uses DPAPI with separate package contexts for records in each app's device-protected data folder. An unavailable storage backend fails the operation. This version of the adapter has no plaintext fallback. Copying the files to another Windows account can make them unreadable.
+
+The adapter reports software security. It supports AES and HMAC generation and import, RSA and EC generation, key lookup, deletion, replacement, and the tested cipher and signature operations. For an encryption-only key, its [Android public-key certificate](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec) has an invalid signature and cannot establish trust. StrongBox, hardware attestation, user authentication, cross-app grants, wrapped key import and general certificate management remain unsupported. The runtime shares a process with the app and offers no hardware isolation. Use test accounts and trusted APKs. See [Android Keystore](https://developer.android.com/privacy-and-security/keystore) and [Windows data protection](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata).
+
+Run the integration suite with a dedicated, disposable profile. The tests delete their own app's keys. The persistence phases must run as two separate processes in order with the same data folder.
+
+```powershell
+$env:TINYDROID_AUDIO = '0'
+$base = @('suite.apk', '--sys', '../image-12l', '--data', '../keys-test', '--offline', '--no-adb')
+.\target\release\tinydroid.exe @base --prop debug.tes=keystore --script 'suite 20000; mem'
+foreach ($phase in 'write', 'read') {
+    .\target\release\tinydroid.exe @base --prop 'debug.tes=key persistence' --prop "debug.key.phase=$phase" --script 'suite 20000; mem'
+}
+```
+
+Check every test result and the final suite completion line. The Windows host test `package_key_records` also checks a different package, the accounts vault and a damaged record.
+
 ## Limits
 
 - The ARM64 userspace and some service implementations are inherited from Android 11. API 32 Keystore2, the game service, complete platform permission metadata, and asynchronous graphics transaction callbacks are incomplete. Keep private accounts and sensitive data out of this build.

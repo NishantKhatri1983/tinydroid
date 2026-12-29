@@ -400,6 +400,23 @@ fn vault(vm: &mut Vm, a: A) -> NRes {
 }
 
 pub fn register(n: &mut Nats) {
+    n.class("Ltinydroid/Keys;");
+    n.n("protect", |vm, a| {
+        let pkg = &vm.ext.fw.pkg;
+        if pkg.is_empty() || a.r(0) == 0 { return Ok(0); }
+        // Only the Android boot provider can request protected records. An
+        // app calling this native helper directly (including via reflection)
+        // must not get access to the plaintext serialization.
+        let provider = vm.frames(vm.t()).into_iter()
+            .map(|(method, _)| vm.cls(vm.mth(method).class))
+            .take_while(|class| class.loader() == 0)
+            .any(|class| class.desc().starts_with(b"Landroid/security/keystore2/"));
+        if !provider { return Ok(0); }
+        let bytes = vm.heap.bytes(a.r(0));
+        if bytes.is_empty() || bytes.len() > 1024 * 1024 { return Ok(0); }
+        let record = vm.host.key_record(pkg, a.i(1) != 0, bytes);
+        Ok(record.map_or(0, |b| vm.arr_bytes(&b) as u64))
+    });
     n.class("Ltinydroid/Accounts;");
     n.n("vault", vault);
     n.class("Ltinydroid/Sys;");
