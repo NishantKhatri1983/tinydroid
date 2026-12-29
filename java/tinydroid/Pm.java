@@ -33,14 +33,15 @@ public abstract class Pm extends IPackageManager.Stub {
     static final String[] FEATURES = { "android.hardware.touchscreen", "android.hardware.touchscreen.multitouch", "android.hardware.touchscreen.multitouch.distinct", "android.hardware.faketouch", "android.hardware.screen.portrait", "android.hardware.screen.landscape", "android.hardware.wifi", "android.hardware.ram.low", "android.hardware.audio.output", "android.software.input_methods", "android.software.print" };
 
     PackageParser.Package install(String path) throws Exception {
-        PackageParser.Package p = read(path);
+        PackageParser.Package p = read(path, true);
         Sys.setPackage(p.packageName, Bundles.base(path));
         granted.addAll(grants(p.packageName));
         installed = new File(path).lastModified();
         return app = p;
     }
     /** An app as it is known to itself, and to the tests that are an app of their own. */
-    PackageParser.Package read(String path) throws Exception {
+    PackageParser.Package read(String path) throws Exception { return read(path, false); }
+    private PackageParser.Package read(String path, boolean current) throws Exception {
         PackageParser pp = new PackageParser();
         pp.setCallback(new PackageParser.Callback() {
             public boolean hasFeature(String f) { return hasSystemFeature(f, 0); }
@@ -88,7 +89,9 @@ public abstract class Pm extends IPackageManager.Stub {
         }
         // libraries that the app wants to stay in its archive are nowhere else: what loads one of them by both names would have it twice
         boolean stay = (a.flags & ApplicationInfo.FLAG_EXTRACT_NATIVE_LIBS) == 0;
-        for (String s : Bundles.parts(path)) Sys.libs(s, a.nativeLibraryDir, !stay ? null : s.length() > path.length() ? a.sourceDir.substring(0, a.sourceDir.lastIndexOf('/')) + s.substring(path.length()) : a.sourceDir);
+        int bits = 0;
+        for (String s : Bundles.parts(path)) bits |= Sys.mountLibraries(s, a.nativeLibraryDir, !stay ? null : s.length() > path.length() ? a.sourceDir.substring(0, a.sourceDir.lastIndexOf('/')) + s.substring(path.length()) : a.sourceDir);
+        if (current) engines = bits;
         pkgs.put(p.packageName, p);
         return p;
     }
@@ -106,26 +109,15 @@ public abstract class Pm extends IPackageManager.Stub {
     }
     /** Only a home screen gets to see what else is installed. */
     boolean home() { if (app != null) for (PackageParser.Activity a : app.activities) for (IntentFilter f : a.intents) if (f.hasCategory(Intent.CATEGORY_HOME)) return true; return false; }
-    /** Libraries that only games come with: their engines */
-    private static final String[] ENGINES = { "unity", "il2cpp", "cocos2dcpp", "cocos2djs", "cocos2dlua", "cocos", "gdx", "godot_android", "UE4", "Unreal", "love", "SDL", "SDL2", "SDL3", "yoyo", "corona", "renpython", "minetest", "luanti", "allegro", "openmw" };
-    /** Is it a game? It says so itself, or one sees what it is made with. */
+    /** Rust identifies engines while mounting the base and split APKs. */
+    private int engines;
     boolean game() {
         ApplicationInfo a = app.applicationInfo;
         if (a.category == ApplicationInfo.CATEGORY_GAME || (a.flags & ApplicationInfo.FLAG_IS_GAME) != 0) return true;
-        if (a.category != ApplicationInfo.CATEGORY_UNDEFINED) return false;
-        for (String e : ENGINES) if (has("lib" + e + ".so")) return true;
-        return false;
+        return a.category == ApplicationInfo.CATEGORY_UNDEFINED && (engines & 1) != 0;
     }
-    /** Made with a toolkit that draws whole apps with OpenGL: that they do so says nothing about what they are. */
-    boolean toolkit() {
-        for (String n : made()) if (n.equals("libflutter.so") || n.startsWith("libQt5Core") || n.startsWith("libQt6Core")) return true;
-        return false;
-    }
-    boolean unity() { return has("libunity.so"); }
-    private String[] made;
-    /** The libraries that it brings, in its archives */
-    private String[] made() { if (made == null) { ApplicationInfo a = app.applicationInfo; made = Sys.libs(a.splitSourceDirs == null ? a.sourceDir : a.sourceDir + ":" + String.join(":", a.splitSourceDirs)); } return made; }
-    private boolean has(String lib) { for (String n : made()) if (n.equals(lib)) return true; return false; }
+    boolean toolkit() { return (engines & 4) != 0; }
+    boolean unity() { return (engines & 2) != 0; }
     /** Others see it if they are stores and the like, which ask for that, or so old that nobody had to ask. */
     boolean sees() { return app != null && (app.applicationInfo.targetSdkVersion < 30 || app.requestedPermissions.contains("android.permission.QUERY_ALL_PACKAGES") || home()); }
     /** Something happened to this app. */

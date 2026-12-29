@@ -366,16 +366,55 @@ diff --git a/java/tinydroid/Services.java b/java/tinydroid/Services.java
 index 3ce8df7..e6a10f0 100644
 --- a/java/tinydroid/Services.java
 +++ b/java/tinydroid/Services.java
-@@ -76,7 +76,7 @@ public final class Services {
+@@ -11,4 +11,36 @@
+  */
+ public final class Services {
++    public static abstract class Games extends android.app.IGameManagerService.Stub {
++        private boolean own(String pkg) {
++            return Pm.get().app != null && Pm.get().app.packageName.equals(pkg);
++        }
++        public int getGameMode(String pkg, int user) {
++            return user == 0 && own(pkg) ? Setelan.mode : android.app.GameManager.GAME_MODE_UNSUPPORTED;
++        }
++        public int[] getAvailableGameModes(String pkg) {
++            if (!own(pkg) || Setelan.mode == android.app.GameManager.GAME_MODE_UNSUPPORTED) return new int[0];
++            return new int[] { android.app.GameManager.GAME_MODE_STANDARD, android.app.GameManager.GAME_MODE_PERFORMANCE, android.app.GameManager.GAME_MODE_BATTERY };
++        }
++        public void setGameMode(String pkg, int mode, int user) {
++            throw new SecurityException("Game mode is controlled by the host");
++        }
++        public boolean getAngleEnabled(String pkg, int user) { return false; }
++    }
++    public static abstract class Legacy extends android.permission.ILegacyPermissionManager.Stub {
++        // The PC runtime has no privileged phone identity or carrier services.
++        public int checkDeviceIdentifierAccess(String pkg, String message, String feature, int pid, int uid) {
++            return android.content.pm.PackageManager.PERMISSION_DENIED;
++        }
++        public int checkPhoneNumberAccess(String pkg, String message, String feature, int pid, int uid) {
++            Pm pm = Pm.get();
++            if (pm.app == null || !pm.app.packageName.equals(pkg) || uid != pm.app.applicationInfo.uid)
++                return android.content.pm.PackageManager.PERMISSION_DENIED;
++            if (pm.perm(android.Manifest.permission.READ_PHONE_NUMBERS, pkg) == 0 ||
++                pm.perm(android.Manifest.permission.READ_SMS, pkg) == 0 ||
++                (pm.app.applicationInfo.targetSdkVersion < 30 && pm.perm(android.Manifest.permission.READ_PHONE_STATE, pkg) == 0))
++                return android.content.pm.PackageManager.PERMISSION_GRANTED;
++            return android.content.pm.PackageManager.PERMISSION_DENIED;
++        }
++    }
+     static final HashMap<String, IBinder> live = new HashMap<>();
+     /** name, interface: services that only need to exist */
+@@ -76,7 +108,9 @@ public final class Services {
              case "media_session": return Sys.implement(Stage.Manager.class);
              case "batteryproperties": return Sys.implement(Misc.Batt.class);
              case "notification": return Sys.implement(Notes.class);
 -            case "android.security.keystore": return Sys.implement(Keys.class);
 +            case "android.security.keystore": return null; // 12L uses Keystore2
++            case "game": return Sys.implement(Games.class);
++            case "legacy_permission": return Sys.implement(Legacy.class);
              case "auth": return Sys.implement(Small.Auth.class);
              case "media_router": return Sys.implement(Small.Routes.class);
              case "batterystats": return Sys.implement(Extra.Stats.class);
-@@ -94,7 +94,7 @@ public final class Services {
+@@ -94,7 +128,7 @@ public final class Services {
              case "usagestats": return Sys.implement(Small.Usage.class);
              case "autofill": return Sys.implement(Small.Fill.class);
              case "restrictions": return Sys.implement(Small.Rules.class);

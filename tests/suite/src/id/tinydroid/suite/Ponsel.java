@@ -24,6 +24,26 @@ class Ponsel {
     static String page(Suite s, Intent i, String... taps) throws Exception { return Buku.ask(s, new Intent(s, Buku.Minta.class).putExtra("i", i), taps); }
     static void all(Suite s) {
         Handler main = new Handler(Looper.getMainLooper());
+        if (Build.VERSION.SDK_INT == 32) s.test("game and legacy services", () -> {
+            Object games = s.getSystemService("game");
+            Class<?> manager = Class.forName("android.app.GameManager");
+            eq(manager.getMethod("getGameMode").invoke(games), 0);
+            String pkg = s.getPackageName();
+            eq(((int[]) manager.getMethod("getAvailableGameModes", String.class).invoke(games, pkg)).length, 0);
+            try {
+                manager.getMethod("setGameMode", String.class, int.class).invoke(games, pkg, 2);
+                throw new AssertionError("app changed host game mode");
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                eq(e.getCause() instanceof SecurityException, true);
+            }
+            Object legacy = s.getSystemService("legacy_permission");
+            Class<?> permission = Class.forName("android.permission.LegacyPermissionManager");
+            for (String method : new String[] {"checkDeviceIdentifierAccess", "checkPhoneNumberAccess"}) {
+                Object result = permission.getMethod(method, String.class, String.class, String.class, int.class, int.class)
+                    .invoke(legacy, "unrelated.package", "suite", null, android.os.Process.myPid(), android.os.Process.myUid());
+                eq(result, PackageManager.PERMISSION_DENIED);
+            }
+        });
         s.test("volume", () -> {
             log.clear();
             AudioManager m = s.getSystemService(AudioManager.class); final int M = AudioManager.STREAM_MUSIC;

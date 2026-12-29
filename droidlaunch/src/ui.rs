@@ -104,6 +104,7 @@ fn start(h: HWND, t: Target) {
         legacy: check(3),
         net: check(4),
         import: check(5),
+        eco_games: check(7),
     };
     // This check is advisory. An unreadable manifest must not block the
     // ordinary runtime, and videos never go through the APK reader.
@@ -283,6 +284,7 @@ unsafe extern "system" fn events(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                             let settings = Settings {
                                 net: true,
                                 import: false,
+                                eco_games: false,
                                 full: SendMessageW(GetDlgItem(h, 1), BM_GETCHECK, 0, 0) == 1,
                                 audio: SendMessageW(GetDlgItem(h, 2), BM_GETCHECK, 0, 0) == 1,
                                 legacy: false,
@@ -435,7 +437,7 @@ pub fn show(s: Settings) {
             let (typ, style) = match id {
                 0 | 99 => ("STATIC", 0),
                 46 => ("STATIC", 0x12), // SS_ETCHEDFRAME
-                1..=6 => ("BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
+                1..=7 => ("BUTTON", BS_AUTOCHECKBOX as u32 | WS_TABSTOP),
                 44 => ("EDIT", WS_TABSTOP | ES_AUTOHSCROLL as u32),
                 _ => ("BUTTON", WS_TABSTOP),
             };
@@ -465,6 +467,7 @@ pub fn show(s: Settings) {
                 3 => s.legacy,
                 4 => s.net,
                 5 => s.import,
+                7 => s.eco_games,
                 _ => false,
             } {
                 SendMessageW(control, BM_SETCHECK, 1, 0);
@@ -489,7 +492,8 @@ pub fn show(s: Settings) {
         add(12, "Android home", 22, 179, 170, 37);
         add(3, "Android 11", 206, 185, 135, 26);
         add(4, "Allow network", 376, 185, 175, 26);
-        add(99, "Pinned apps", 22, 228, 230, 30);
+        add(99, "Pinned apps", 22, 228, 172, 30);
+        add(7, "Local games at 30 fps", 206, 228, 225, 28);
         add(17, "Unpin...", 450, 224, 100, 30);
         let exe = env::current_exe().ok();
         for i in 0..pins::COUNT {

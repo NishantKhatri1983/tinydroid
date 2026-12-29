@@ -30,6 +30,7 @@ struct Settings {
     legacy: bool,
     net: bool,
     import: bool,
+    eco_games: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -39,6 +40,7 @@ impl Default for Settings {
             legacy: false,
             net: false,
             import: false,
+            eco_games: false,
         }
     }
 }
@@ -225,6 +227,9 @@ fn local(base: &Path, t: Target, s: Settings) -> io::Result<Command> {
         ])
         .env("TINYDROID_AUDIO", if s.audio && !live { "1" } else { "0" })
         .env("TINYDROID_FULLSCREEN", if s.full { "1" } else { "0" });
+    if s.eco_games {
+        c.args(["--prop", "debug.tinydroid.eco=1"]);
+    }
     let mx = || {
         if s.legacy || !data.join(&MX[1..]).is_dir() {
             Err(err(
@@ -365,6 +370,7 @@ fn main() {
         match arg.to_str() {
             Some("--sound") => s.audio = true,
             Some("--import") => s.import = true,
+            Some("--eco-games") => s.eco_games = true,
             Some("--window") => s.full = false,
             Some("--android11") => s.legacy = true,
             Some("--net") => s.net = true,
@@ -620,6 +626,29 @@ mod tests {
             }
         }
         fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn optional_game_budget() {
+        for enabled in [false, true] {
+            let s = Settings {
+                eco_games: enabled,
+                ..Settings::default()
+            };
+            let root = std::env::temp_dir().join(format!("dl-game-{}", std::process::id()));
+            fs::create_dir_all(root.join("native32/system")).unwrap();
+            let cmd = local(&root, Target::Home, s).unwrap();
+            let args = cmd.get_args().collect::<Vec<_>>();
+            assert_eq!(
+                args.windows(2)
+                    .any(|p| p[0] == "--prop" && p[1] == "debug.tinydroid.eco=1"),
+                enabled
+            );
+            assert!(!args.iter().any(|arg| *arg == "--fps"));
+            assert_eq!(phone_args(0, s), phone_args(0, Settings::default()));
+            fs::remove_dir(root.join("native32/system")).unwrap();
+            fs::remove_dir(root.join("native32")).unwrap();
+            fs::remove_dir(root).unwrap();
+        }
     }
     #[test]
     fn local_switches() {

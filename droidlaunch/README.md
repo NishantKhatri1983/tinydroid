@@ -65,7 +65,10 @@ Fossify Calculator and Markor opened in the isolated test profile. With Clash of
 
 ## Shortcuts
 
+Select **Local games at 30 fps** or use `--eco-games` to cap the local Android frame scheduler for detected games at 30 fps. A lower configured rate stays in effect. This keeps normal heap reclamation enabled. Leave it unchecked for the default game settings. The option does not change phone mirroring, the separate Google Play emulator, or apps classified as non-games. An explicit game mode setting in Android overrides the automatic choice.
+
 ```text
+DroidLaunch.exe --eco-games "C:\Games\example.apk"
 DroidLaunch.exe "C:\Videos\example.mp4"
 DroidLaunch.exe --import "C:\Videos\example.mp4"
 DroidLaunch.exe --mx --net

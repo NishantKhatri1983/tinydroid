@@ -135,14 +135,20 @@ public final class Setelan {
 
     /** Is it on? Only then there is no limit for memory. (A higher rate is no reason: feeds that move at 120 pictures a second need no more than at 60.) */
     public static boolean playing;
-    private static boolean looks;
+    private static boolean looks, saving;
+    static int mode; // GameManager constants are available starting with Android 12.
     /** The app has drawn with OpenGL all over the screen for a while: is there anything else? */
     static void look(String s) { if (!looks && Pm.get().app.applicationInfo.category == android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED && !Pm.get().toolkit() && Look.alone()) { looks = true; decide(); } }
     private static void decide() {
         String g = game();
         Sys.host("chosen " + g);
-        boolean on = !Pm.get().home() && (g.equals("on") || !g.equals("off") && (looks || Pm.get().game()));
-        if (on == playing) return;
+        boolean game = !Pm.get().home() && (looks || Pm.get().game());
+        boolean forced = g.equals("on");
+        boolean save = game && !forced && !g.equals("off") && android.os.SystemProperties.getBoolean("debug.tinydroid.eco", false);
+        boolean on = !Pm.get().home() && (forced || (!save && !g.equals("off") && game));
+        mode = !game ? 0 : save ? 3 : forced ? 2 : 1;
+        if (on == playing && saving == save) return;
+        saving = save;
         playing = on;
         Sys.game(on);
         apply();
@@ -164,7 +170,13 @@ public final class Setelan {
      *  because it looks at the clock for everything that moves, nothing gets faster. */
     static int hz() { int n = Sys.display()[3]; return n > 60 && unity ? 60 : n; }
     /** A game gets an even beat, unless somebody has chosen another one. */
-    static void start() { int n = fps() == 0 && playing ? 60 : fps(); Sys.pulse(n, meter(), playing); Sys.host("fps " + n); }
+    static void start() {
+        int n = fps();
+        if (saving && (n == 0 || n > 30)) n = 30;
+        if (playing && n == 0) n = 60;
+        Sys.pulse(n, meter(), playing);
+        Sys.host("fps " + n);
+    }
     private static void apply() {
         start();
         // it keeps the time between two pictures of the moment it was made

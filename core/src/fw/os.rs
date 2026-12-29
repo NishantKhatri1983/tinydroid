@@ -53,6 +53,52 @@ const FILE: u32 = 0x6664_2a85;
 fn libs(z: &crate::zip::Zip) -> impl Iterator<Item = (String, crate::zip::Entry)> + '_ {
     (0..z.count).filter_map(|i| { let e = crate::zip::Entry::at(z.nth(i)); let f = String::from_utf8_lossy(e.name.strip_prefix(b"lib/arm64-v8a/")?).into_owned(); if f.is_empty() { None } else { Some((f, e)) } })
 }
+// Bits consumed by Pm. Inspect names during the existing APK mount instead
+// of parsing every split again and keeping a Java array of library names.
+fn engine_bits(name: &str) -> u64 {
+    match name {
+        "libunity.so" => 1 | 2,
+        "libil2cpp.so" | "libcocos2dcpp.so" | "libcocos2djs.so" | "libcocos2dlua.so" |
+        "libcocos.so" | "libgdx.so" | "libgodot_android.so" | "libUE4.so" | "libUnreal.so" |
+        "liblove.so" | "libSDL.so" | "libSDL2.so" | "libSDL3.so" | "libyoyo.so" |
+        "libcorona.so" | "librenpython.so" | "libminetest.so" | "libluanti.so" |
+        "liballegro.so" | "libopenmw.so" => 1,
+        "libflutter.so" => 4,
+        s if s.starts_with("libQt5Core") || s.starts_with("libQt6Core") => 4,
+        _ => 0,
+    }
+}
+
+fn mount_libraries(vm: &mut Vm, a: A) -> NRes {
+    let zip = vm.str_get(a.r(0));
+    let Some(z) = crate::zip::Zip::open(vm, &zip) else { return Ok(0) };
+    let mut flags = 0;
+    let mut in_place = a.r(2) != 0;
+    let all: Vec<_> = libs(&z).inspect(|(name, e)| {
+        flags |= engine_bits(name);
+        in_place = in_place && e.method == 0 && z.offset(e) % 4096 == 0;
+    }).collect();
+    if !all.is_empty() {
+        if in_place {
+            let p = vm.str_get(a.r(2));
+            vm.ext.fw.inside.push(format!("{p}!/lib/arm64-v8a"));
+        } else {
+            let dir = vm.str_get(a.r(1));
+            appear(vm, &z, all, &dir);
+        }
+    }
+    Ok(flags)
+}
+
+#[test]
+fn engine_names_in_splits() {
+    assert_eq!(engine_bits("libunity.so"), 3);
+    assert_eq!(engine_bits("libSDL2.so"), 1);
+    assert_eq!(engine_bits("libflutter.so"), 4);
+    assert_eq!(engine_bits("libQt6Core_arm64-v8a.so"), 4);
+    assert_eq!(engine_bits("libSDL2_helper.so") | engine_bits("libUNITY.so"), 0);
+    assert_eq!(["libil2cpp.so", "libunity.so", "libQt5Core.so"].iter().fold(0, |v, s| v | engine_bits(s)), 7);
+}
 fn appear(vm: &mut Vm, z: &crate::zip::Zip, all: Vec<(String, crate::zip::Entry)>, d: &str) { for (f, e) in all { vm.ext.files.lazy.insert(format!("{d}/{f}"), crate::vfs::Lazy { data: z.raw(&e), deflated: e.method != 0, size: e.size as u64, from: (z.path.clone(), z.offset(&e) as u64) }); } }
 /// The same in the process of a program: it sees the libraries that the app sees.
 pub fn show(vm: &mut Vm, zip: &str, d: &str) { if let Some(z) = crate::zip::Zip::open(vm, zip) { let all = libs(&z).collect(); appear(vm, &z, all, d); } }
@@ -437,15 +483,9 @@ pub fn register(n: &mut Nats) {
         for x in v { r.push(vm.arr_bytes(&x)); }
         Ok(vm.arr_refs(c, &r) as u64)
     });
-    n.n("libs(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", |vm, a| {
-        // make the archive's libraries appear in a directory
-        let (zip, d) = (vm.str_get(a.r(0)), vm.str_get(a.r(1)));
-        let z = match crate::zip::Zip::open(vm, &zip) { Some(z) => z, None => return Ok(0) };
-        let all: Vec<_> = libs(&z).collect();
-        if a.r(2) != 0 && !all.is_empty() && all.iter().all(|(_, e)| e.method == 0 && z.offset(e) % 4096 == 0) { let p = vm.str_get(a.r(2)); vm.ext.fw.inside.push(format!("{p}!/lib/arm64-v8a")); return Ok(0); }
-        appear(vm, &z, all, &d);
-        Ok(0)
-    });
+    n.n("mountLibraries", mount_libraries);
+    // Older service DEX files still use the void method and name list.
+    n.n("libs(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", |vm, a| mount_libraries(vm, a).map(|_| 0));
     n.n("libs(Ljava/lang/String;)[Ljava/lang/String;", |vm, a| {
         let p = vm.str_get(a.r(0));
         let l: Vec<String> = p.split(':').filter_map(|p| crate::zip::Zip::open(vm, p)).flat_map(|z| libs(&z).map(|l| l.0).collect::<Vec<_>>()).collect();
