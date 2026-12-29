@@ -571,7 +571,7 @@ mod tests {
         let mut h = Heap::new();
         let l = |kind| Layout { kind, shift: 2, nrefs: 0, size: 0, refs: std::ptr::null() };
         h.layouts = vec![l(K_PRIM), l(K_ARR), l(K_PRIM)].into();
-        while h.regions.len() <= I as usize { let r = h.regions[0]; h.regions.push(r); }
+        h.test_regions_through(I);
         let (list, them) = (AT + first, AT + first + 24);
         for (o, c, n) in [(AT, 2, (first - 8) / 4), (list, 1, 4), (them, 2, 5)] { h.w32(o, 0, c << H_CLASS_SHIFT); h.w32(o, 4, n); h.note(o); }
         let r = &mut h.regions[I as usize];
@@ -621,7 +621,8 @@ mod tests {
         let young = (I + 1) << RSHIFT;
         let mut r = h.regions[0];
         (r.kind, r.young, r.top) = (R_LARGE, true, 28);
-        h.regions.push(r);
+        h.test_regions_through(I + 1);
+        h.regions[(I + 1) as usize] = r;
         h.w32(young, 0, 2 << H_CLASS_SHIFT);
         h.w32(young, 4, 5);
         h.wref(list, 8, young);

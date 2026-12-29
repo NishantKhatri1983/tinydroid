@@ -303,7 +303,7 @@ mod tests {
         let l = |kind, nrefs, size| Layout { kind, shift: 2, nrefs, size, refs: OFF.as_ptr() };
         h.layouts = vec![l(K_PRIM, 0, 0), l(K_OBJ, 1, 8), l(K_PRIM, 0, 0)].into();
         (h.filler, h.filler4) = (u32::MAX, u32::MAX);
-        while h.regions.len() <= NEW as usize { let r = h.regions[0]; h.regions.push(r); }
+        h.test_regions_through(NEW);
         let (old, new) = (FROM << RSHIFT, NEW << RSHIFT);
         for (i, kind) in [(FROM, R_OLD), (NEW, R_YOUNG)] { let r = &mut h.regions[i as usize]; (r.kind, r.top, r.young) = (kind, 8, kind == R_YOUNG); h.set_hdr(i << RSHIFT, 1 << H_CLASS_SHIFT); }
         h.moves = Moves { on: true, which: vec![0; h.regions.len()], ..Default::default() };
@@ -325,7 +325,7 @@ mod tests {
         static OFF: [u16; 1] = [4];
         let l = |kind, nrefs, size| Layout { kind, shift: 2, nrefs, size, refs: OFF.as_ptr() };
         h.layouts = vec![l(K_PRIM, 0, 0), l(K_OBJ, 1, 8)].into();
-        while h.regions.len() <= NEW as usize { let r = h.regions[0]; h.regions.push(r); }
+        h.test_regions_through(NEW);
         let (old, new) = (FROM << RSHIFT, NEW << RSHIFT);
         for (i, kind) in [(FROM, R_OLD), (NEW, R_YOUNG)] { let r = &mut h.regions[i as usize]; (r.kind, r.top, r.young) = (kind, 8, kind == R_YOUNG); h.set_hdr(i << RSHIFT, 1 << H_CLASS_SHIFT); }
         // the time is over when 64 have been visited: the last one of them leads to it

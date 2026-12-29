@@ -4,7 +4,7 @@
 //! whatever is not here is done lane by lane in simd.rs, which also checks this file (see the
 //! test at the end).
 use super::cpu::*;
-use super::fpu::CARE;
+use super::fpu::{self, CARE};
 use super::simd;
 
 #[inline(always)] fn v<T: Copy>(c: &Cpu, r: usize) -> T { const { assert!(std::mem::size_of::<T>() == 16) } unsafe { std::mem::transmute_copy(&c.v[r]) } }
@@ -89,7 +89,7 @@ fn fma32(a: f32, b: f32, c: f32) -> f32 {
         let p = a as f64 * b as f64;
         let s = p + c as f64;
         let u = s.to_bits();
-        if u & 0x1fff_ffff != 0x1000_0000 || !s.is_finite() || (s - p == c as f64 && s - c as f64 == p) { s as f32 } else { a.mul_add(b, c) }
+        if u & 0x1fff_ffff != 0x1000_0000 || !s.is_finite() || (s - p == c as f64 && s - c as f64 == p) { s as f32 } else { fpu::fma32(a, b, c) }
     }
 }
 /// Is it no number? Then simd.rs has to say which one comes out, as it does when FPCR asks for something special.
@@ -110,7 +110,7 @@ macro_rules! fsame { ($($f:ident |$a:ident, $b:ident, $o:ident| $e:expr, $d:expr
 fsame! {
     fadd |a, b, o| a + b, a + b; fsub |a, b, o| a - b, a - b; fmul |a, b, o| a * b, a * b; fdiv |a, b, o| a / b, a / b;
     fabd |a, b, o| (a - b).abs(), (a - b).abs();
-    fmla |a, b, o| fma32(a, b, o), a.mul_add(b, o); fmls |a, b, o| fma32(-a, b, o), (-a).mul_add(b, o);
+    fmla |a, b, o| fma32(a, b, o), fpu::fma64(a, b, o); fmls |a, b, o| fma32(-a, b, o), fpu::fma64(-a, b, o);
 }
 macro_rules! fcmp { ($($f:ident |$a:ident, $b:ident| $e:expr;)*) => { $(
     fn $f(sz: u32, q: bool) -> Option<H> {
@@ -409,8 +409,8 @@ elem! {
     fmla_s |a, b, o| fma32(a, b, o); f32 4 2 lane32;
     fmls_s |a, b, o| fma32(-a, b, o); f32 4 2 lane32;
     fmul_d |a, b, _o| a * b; f64 2 3 lane64;
-    fmla_d |a, b, o| a.mul_add(b, o); f64 2 3 lane64;
-    fmls_d |a, b, o| (-a).mul_add(b, o); f64 2 3 lane64;
+    fmla_d |a, b, o| fpu::fma64(a, b, o); f64 2 3 lane64;
+    fmls_d |a, b, o| fpu::fma64(-a, b, o); f64 2 3 lane64;
 }
 macro_rules! elem_long {
     ($($f:ident |$a:ident, $b:ident, $o:ident| $e:expr; $($t:ident $w:ident $n:literal $sz:literal $lane:expr)*;)*) => { $(

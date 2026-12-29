@@ -131,6 +131,14 @@ A mistake that was repaired gets a test that fails without the repair.
 
 ## Windows and the browser
 
+Run the core tests directly on Windows x64 with the native Rust toolchain used for the host.
+
+```powershell
+cargo test --locked --profile quick --no-default-features -p tinydroid-core --lib -- --test-threads=2
+```
+
+The standalone test binary reserves the Java heap with VirtualAlloc and commits object regions as needed. The shipping runtime keeps its own allocator. The ARM tests compare translated code with the interpreter and include fixed single- and double-precision cases where rounding the product separately gives the wrong answer. Run on a baseline x86-64 build to exercise CPU feature detection on Windows GNU.
+
     cargo zigbuild --profile quick -p tinydroid --target x86_64-pc-windows-gnu
     tools/dev/winimage.sh
     tests/winsuite.sh

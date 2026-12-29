@@ -210,7 +210,12 @@ pub struct Heap {
     pub scanning: Ref,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, windows))]
+mod win_test;
+#[cfg(all(test, windows))]
+use win_test::{madvise, mmap};
+
+#[cfg(all(not(target_arch = "wasm32"), not(all(test, windows))))]
 extern "C" {
     fn mmap(a: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, off: i64) -> *mut u8;
     fn madvise(a: *mut u8, len: usize, adv: i32) -> i32;
@@ -352,10 +357,24 @@ impl Heap {
     }
 
     // ---- regions ----
+    /// Synthetic collector tests lay out objects by hand at fixed offsets.
+    /// Use the normal allocator to back these regions before writing to them.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn test_regions_through(&mut self, last: u32) {
+        let n = (last + 1).saturating_sub(self.regions.len() as u32);
+        if n != 0 {
+            let first = self.map_run(n);
+            self.regions[first as usize..].fill(NOREGION);
+        }
+    }
     #[cfg(not(target_arch = "wasm32"))]
     fn map_run(&mut self, n: u32) -> u32 {
         let i = self.regions.len() as u32;
         if (i + n) as usize * RSIZE as usize > RESERVE { panic!("java heap exhausted"); }
+        #[cfg(all(test, windows))]
+        if n != 0 {
+            unsafe { win_test::commit(self.ptr(i << RSHIFT), (n as usize) << RSHIFT); }
+        }
         for _ in 0..n { self.regions.push(Region { kind: R_FREE, clean: true, ..NOREGION }); }
         i
     }

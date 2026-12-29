@@ -119,6 +119,54 @@ fn soft_sqrt(t: Fmt, a: u64, c: u32) -> u64 {
     let r = m.isqrt();
     round(t, false, r << 1 | (r * r != m) as u128, (x.e - n) / 2 - 1, mode(c), c)
 }
+// The fallback fma functions in some MinGW builds round the product before
+// the addition. The JIT uses fused instructions, so the interpreter must also
+// round once, including when a subnormal operand becomes a normal product.
+#[cfg(all(target_arch = "x86_64", windows, target_env = "gnu", not(target_feature = "fma")))]
+mod fused {
+    use super::{soft_fma, D, S};
+
+    #[target_feature(enable = "fma")]
+    unsafe fn single(x: f32, y: f32, z: f32) -> f32 { x.mul_add(y, z) }
+    #[target_feature(enable = "fma")]
+    unsafe fn double(x: f64, y: f64, z: f64) -> f64 { x.mul_add(y, z) }
+
+    #[inline]
+    pub(crate) fn fma32(x: f32, y: f32, z: f32) -> f32 {
+        if std::is_x86_feature_detected!("fma") {
+            return unsafe { single(x, y, z) };
+        }
+        f32::from_bits(soft_fma(S, z.to_bits() as u64, x.to_bits() as u64, y.to_bits() as u64, 0, None, 0) as u32)
+    }
+    #[inline]
+    pub(crate) fn fma64(x: f64, y: f64, z: f64) -> f64 {
+        if std::is_x86_feature_detected!("fma") {
+            return unsafe { double(x, y, z) };
+        }
+        f64::from_bits(soft_fma(D, z.to_bits(), x.to_bits(), y.to_bits(), 0, None, 0))
+    }
+}
+
+#[cfg(not(all(target_arch = "x86_64", windows, target_env = "gnu", not(target_feature = "fma"))))]
+mod fused {
+    #[inline(always)] pub(crate) fn fma32(x: f32, y: f32, z: f32) -> f32 { x.mul_add(y, z) }
+    #[inline(always)] pub(crate) fn fma64(x: f64, y: f64, z: f64) -> f64 { x.mul_add(y, z) }
+}
+pub(crate) use fused::{fma32, fma64};
+
+#[test]
+fn product_and_sum_round_once() {
+    // A subnormal input and two cancellation cases with an exactly representable remainder.
+    assert_eq!(fma(false, 0x002444ae, 0xfe905e80, 0x1f5d80ff, 0), 0xbea3a02a);
+    for (d, x, y, z, want) in [
+        (false, 0x3f800001, 0x3f7ffffe, 0xbf800000, 0xa8800000),
+        (true, 0x3ff0000000000001, 0x3feffffffffffffe, 0xbff0000000000000, 0xb970000000000000),
+    ] {
+        assert_eq!(soft_fma(fmt(d), z, x, y, 0, None, 0), want);
+        assert_eq!(fma(d, x, y, z, 0), want);
+    }
+}
+
 /// a + n * m; for the steps of approximations `half` as in `plus`, and infinity times nothing is a number
 fn soft_fma(t: Fmt, a: u64, n: u64, m: u64, half: i32, zero: Option<u64>, c: u32) -> u64 {
     let (z, x, y) = (open(t, a, c), open(t, n, c), open(t, m, c));
@@ -146,7 +194,7 @@ two! { div soft_div |x, y| x / y }
 pub fn sqrt(d: bool, a: u64, c: u32) -> u64 { let r = if d { f64::from_bits(a).sqrt().to_bits() } else { f32::from_bits(a as u32).sqrt().to_bits() as u64 }; if c & CARE != 0 || isnan(d, r) { soft_sqrt(fmt(d), a, c) } else { r } }
 /// a + n * m
 pub fn fma(d: bool, n: u64, m: u64, a: u64, c: u32) -> u64 {
-    let r = if d { f64::from_bits(n).mul_add(f64::from_bits(m), f64::from_bits(a)).to_bits() } else { f32::from_bits(n as u32).mul_add(f32::from_bits(m as u32), f32::from_bits(a as u32)).to_bits() as u64 };
+    let r = if d { fma64(f64::from_bits(n), f64::from_bits(m), f64::from_bits(a)).to_bits() } else { fma32(f32::from_bits(n as u32), f32::from_bits(m as u32), f32::from_bits(a as u32)).to_bits() as u64 };
     if c & CARE != 0 || isnan(d, r) { soft_fma(fmt(d), a, n, m, 0, None, c) } else { r }
 }
 pub fn neg(d: bool, a: u64) -> u64 { a ^ 1 << fmt(d).sign() }
