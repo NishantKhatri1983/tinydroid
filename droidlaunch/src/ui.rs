@@ -23,12 +23,12 @@ pub fn alert(s: &str) {
         );
     }
 }
-pub fn clash_pc() -> io::Result<()> {
+pub fn open_games_page(url: &str) -> io::Result<()> {
     let status = unsafe {
         ShellExecuteW(
             null_mut(),
             wide("open").as_ptr(),
-            wide(play::CLASH_URL).as_ptr(),
+            wide(url).as_ptr(),
             null(),
             null(),
             SW_SHOWNORMAL,
@@ -36,7 +36,7 @@ pub fn clash_pc() -> io::Result<()> {
     };
     if status as isize <= 32 {
         return Err(err(
-            "Windows could not open the Google Play Games listing in your browser.",
+            "Windows could not open the Google Play Games page in your browser.",
         ));
     }
     Ok(())
@@ -156,6 +156,14 @@ fn start(h: HWND, t: Target) {
                 Some(package),
             ))
         }
+        Target::GoogleAccount { compact } => Some((
+            if *compact {
+                "--google-sign-in-light"
+            } else {
+                "--google-sign-in"
+            },
+            None,
+        )),
         Target::GooglePlay { compact } => {
             Some((if *compact { "--play-light" } else { "--play" }, None))
         }
@@ -169,7 +177,7 @@ fn start(h: HWND, t: Target) {
             if let Some(id) = package {
                 worker.arg(id);
             }
-            if s.audio {
+            if s.audio && !matches!(t, Target::GoogleAccount { .. }) {
                 worker.arg("--sound");
             }
             worker.creation_flags(0x08000000).spawn()
@@ -295,6 +303,13 @@ unsafe extern "system" fn events(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                             },
                         ),
                         16 => start(h, Target::ClashPc),
+                        48 => start(
+                            h,
+                            Target::GoogleAccount {
+                                compact: SendMessageW(GetDlgItem(h, 6), BM_GETCHECK, 0, 0) == 1,
+                            },
+                        ),
+                        49 => start(h, Target::GamesProfile),
                         47 => {
                             if let Some(path) = pick(h, false) {
                                 find_in_play(h, &path)
@@ -487,9 +502,10 @@ pub fn show(s: Settings) {
                 }
             }
         }
-        add(99, "Google Play on this PC", 22, 314, 237, 30);
-        add(6, "Light mode", 278, 314, 116, 30);
-        add(15, "Play Store", 412, 309, 138, 36);
+        add(99, "Google Play", 22, 314, 139, 30);
+        add(6, "Light mode", 166, 314, 110, 30);
+        add(48, "Google sign-in", 286, 309, 139, 36);
+        add(15, "Play Store", 433, 309, 117, 36);
         for (i, (label, _)) in play::SHORTCUTS.iter().enumerate() {
             add(40 + i, label, 22 + i as i32 * 134, 352, 126, 36);
         }
@@ -504,8 +520,9 @@ pub fn show(s: Settings) {
             wide("e.g. org.fossify.math").as_ptr() as isize,
         );
         add(45, "Open app", 416, 396, 134, 36);
-        add(47, "Find APK in Play\u{2026}", 22, 439, 259, 36);
-        add(16, "Clash of Clans (web)", 290, 439, 260, 36);
+        add(47, "Find APK in Play\u{2026}", 22, 439, 158, 36);
+        add(49, "Games profile (web)", 188, 439, 173, 36);
+        add(16, "Clash of Clans (web)", 369, 439, 181, 36);
         add(99, "From your Android phone", 22, 487, 520, 30);
         add(
             0,

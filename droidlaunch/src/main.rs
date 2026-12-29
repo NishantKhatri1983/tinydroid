@@ -50,6 +50,8 @@ enum Target {
     Phone(usize),
     GooglePlay { compact: bool },
     PlayApp { package: String, compact: bool },
+    GoogleAccount { compact: bool },
+    GamesProfile,
     ClashPc,
 }
 fn err(s: &str) -> io::Error {
@@ -276,7 +278,12 @@ fn local(base: &Path, t: Target, s: Settings) -> io::Result<Command> {
                 }
             }
         }
-        Target::Phone(_) | Target::GooglePlay { .. } | Target::ClashPc | Target::PlayApp { .. } => {
+        Target::Phone(_)
+        | Target::GooglePlay { .. }
+        | Target::ClashPc
+        | Target::GamesProfile
+        | Target::GoogleAccount { .. }
+        | Target::PlayApp { .. } => {
             unreachable!()
         }
     }
@@ -297,11 +304,17 @@ fn stop_view(base: &Path) -> io::Result<()> {
 }
 fn run(t: Target, s: Settings) -> io::Result<()> {
     match t {
-        Target::GooglePlay { compact } => return play::launch(s.audio, compact, None),
-        Target::PlayApp { package, compact } => {
-            return play::launch(s.audio, compact, Some(&package));
+        Target::GooglePlay { compact } => {
+            return play::launch(s.audio, compact, play::Destination::Store);
         }
-        Target::ClashPc => return ui::clash_pc(),
+        Target::GoogleAccount { compact } => {
+            return play::launch(false, compact, play::Destination::SignIn);
+        }
+        Target::PlayApp { package, compact } => {
+            return play::launch(s.audio, compact, play::Destination::App(&package));
+        }
+        Target::ClashPc => return ui::open_games_page(play::CLASH_URL),
+        Target::GamesProfile => return ui::open_games_page(play::PROFILE_URL),
         _ => {}
     }
     let exe = env::current_exe()?;
@@ -404,6 +417,12 @@ fn main() {
             }
             Some("--play") => target = Some(Target::GooglePlay { compact: false }),
             Some("--play-light") => target = Some(Target::GooglePlay { compact: true }),
+            Some("--google-sign-in" | "--google-sign-in-light") => {
+                target = Some(Target::GoogleAccount {
+                    compact: arg == "--google-sign-in-light",
+                })
+            }
+            Some("--games-profile") => target = Some(Target::GamesProfile),
             Some("--clash-pc") => target = Some(Target::ClashPc),
             Some("--check-play") => std::process::exit(if play::desktop(false, false).is_ok() {
                 0

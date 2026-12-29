@@ -4,6 +4,7 @@ use super::*;
 const SERIAL: &str = "emulator-5588";
 const NAME: &str = "DroidLaunch_Desktop_36";
 const IMAGE: &str = "system-images/android-36/google_apis_playstore/x86_64";
+pub const PROFILE_URL: &str = "https://play.google.com/games/profile";
 pub const CLASH_URL: &str =
     "https://play.google.com/pc-store/games/details?id=com.supercell.clashofclans&sredirect=1";
 
@@ -141,9 +142,94 @@ fn component<'a>(response: &'a str, package: &str) -> io::Result<Option<&'a str>
     ))
 }
 
-fn open_app(adb: &Path, name: &str, package: Option<&str>) -> io::Result<()> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Destination<'a> {
+    Store,
+    SignIn,
+    App(&'a str),
+}
+
+const SIGN_IN: &[&str] = &[
+    "-s",
+    SERIAL,
+    "shell",
+    "am",
+    "start",
+    "--user",
+    "0",
+    "-a",
+    "android.settings.ADD_ACCOUNT_SETTINGS",
+    "--esa",
+    "account_types",
+    "com.google",
+    "-p",
+    "com.android.settings",
+];
+
+// The API 36 emulator can finish booting before its default route works.
+// Filter inside Android so no Wi-Fi names or connection details leave the guest.
+const NETWORK_STATUS: &str = r"dumpsys connectivity | sed -n -e 's/^Active default network: \([0-9][0-9]*\).*/default \1/p' -e 's/^ *NetworkAgentInfo{network{\([0-9][0-9]*\)} .*IS_VALIDATED[ ;&].*/valid \1/p'";
+
+fn validated_default(status: &str) -> bool {
+    let mut defaults = status
+        .lines()
+        .filter_map(|s| s.trim().strip_prefix("default "));
+    let Some(id) = defaults.next() else {
+        return false;
+    };
+    !id.is_empty()
+        && id.bytes().all(|c| c.is_ascii_digit())
+        && defaults.next().is_none()
+        && status
+            .lines()
+            .any(|s| s.trim().strip_prefix("valid ") == Some(id))
+}
+
+fn wait_for_network(adb: &Path, name: &str) -> io::Result<()> {
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_secs(30) {
+        verify_target(adb, name)?;
+        if adb_query(adb, &["-s", SERIAL, "shell", NETWORK_STATUS])
+            .is_ok_and(|s| validated_default(&s))
+        {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1250));
+    }
+    Err(err(
+        "Android could not confirm internet access. Check Wi-Fi in the Android window, then retry Google sign-in or use the Play Store.",
+    ))
+}
+
+fn started(result: &str) -> bool {
+    result
+        .lines()
+        .any(|line| line.trim_start().starts_with("Starting:"))
+        && !result.lines().any(|line| {
+            let line = line.trim_start();
+            line.starts_with("Error:")
+                || line.starts_with("Error type")
+                || line.contains("Exception")
+        })
+}
+
+fn open_app(adb: &Path, name: &str, destination: Destination<'_>) -> io::Result<()> {
     verify_target(adb, name)?;
-    let target = package.unwrap_or("com.android.vending");
+    let target = match destination {
+        Destination::Store => "com.android.vending",
+        Destination::App(id) => id,
+        Destination::SignIn => {
+            // Android Settings hands off to the Google account provider. No
+            // account listing, credentials or authentication results cross ADB.
+            let result = adb_query(adb, SIGN_IN)?;
+            if !started(&result) {
+                return Err(err(
+                    "Android could not start Google sign-in. Open Play Store to sign in.",
+                ));
+            }
+            return Ok(());
+        }
+    };
     if !valid_package(target) {
         return Err(err("Enter an Android package ID such as org.fossify.math."));
     }
@@ -211,7 +297,7 @@ fn open_app(adb: &Path, name: &str, package: Option<&str>) -> io::Result<()> {
             ],
         )?,
     };
-    if result.contains("Error:") || !result.contains("Starting:") {
+    if !started(&result) {
         return Err(err(
             "Android could not open this app or its Play Store page. Check the Android window.",
         ));
@@ -219,50 +305,68 @@ fn open_app(adb: &Path, name: &str, package: Option<&str>) -> io::Result<()> {
     Ok(())
 }
 
-pub fn launch(audio: bool, compact: bool, package: Option<&str>) -> io::Result<()> {
-    if package.is_some_and(|p| !valid_package(p)) {
+pub fn launch(audio: bool, compact: bool, destination: Destination<'_>) -> io::Result<()> {
+    if matches!(destination, Destination::App(p) if !valid_package(p)) {
         return Err(err("Enter an Android package ID such as org.fossify.math."));
     }
     let mut cmd = desktop(audio, compact)?;
-    if package == Some(TAPO) {
+    if destination == Destination::App(TAPO) {
         // Avoid the Vulkan path that stalled during Tapo onboarding.
         cmd.args(["-feature", "-Vulkan"]);
     }
-    let adb = adb_path()?;
+    launch_on(&adb_path()?, NAME, cmd, destination)
+}
+
+fn launch_on(
+    adb: &Path,
+    name: &str,
+    mut cmd: Command,
+    destination: Destination<'_>,
+) -> io::Result<()> {
     // Never use an implicit device, even when the phone is the sole connected target.
-    let devices = adb_query(&adb, &["devices"])?;
-    if devices
+    let devices = adb_query(adb, &["devices"])?;
+    let exists = devices
         .lines()
-        .any(|s| s.split_whitespace().next() == Some(SERIAL))
-    {
-        return open_app(&adb, NAME, package);
-    }
-    let mut child = cmd.spawn()?;
+        .any(|s| s.split_whitespace().next() == Some(SERIAL));
+    // A window may already exist while Android is still booting. Reuse it,
+    // but never send an intent to an unverified emulator or start a duplicate.
+    let mut child = if exists { None } else { Some(cmd.spawn()?) };
     let start = std::time::Instant::now();
     while start.elapsed() < std::time::Duration::from_secs(90) {
-        if child.try_wait()?.is_some_and(|code| !code.success()) {
-            return Err(err(
-                "Emulator startup failed. Check hardware acceleration and whether the Play device is already open.",
-            ));
+        if let Some(process) = &mut child {
+            if process.try_wait()?.is_some_and(|code| !code.success()) {
+                return Err(err(
+                    "Emulator startup failed. Check hardware acceleration and whether the Play device is already open.",
+                ));
+            }
         }
-        std::thread::sleep(std::time::Duration::from_millis(1250));
-        if verify_target(&adb, NAME).is_ok()
+        let verified = verify_target(adb, name);
+        if exists && verified.is_err() {
+            return verified;
+        }
+        if verified.is_ok()
             && adb_query(
-                &adb,
+                adb,
                 &["-s", SERIAL, "shell", "getprop", "sys.boot_completed"],
             )
             .is_ok_and(|v| v.trim() == "1")
         {
+            // Never retry an account request after a possible handoff.
+            if destination == Destination::SignIn {
+                wait_for_network(adb, name)?;
+                return open_app(adb, name, destination);
+            }
             // Query the package manager as soon as Android is ready. Retry if
             // startup is still in progress instead of charging every launch 9s.
             for _ in 0..4 {
-                if open_app(&adb, NAME, package).is_ok() {
+                if open_app(adb, name, destination).is_ok() {
                     return Ok(());
                 }
                 std::thread::sleep(std::time::Duration::from_secs(2));
             }
-            return open_app(&adb, NAME, package);
+            return open_app(adb, name, destination);
         }
+        std::thread::sleep(std::time::Duration::from_millis(1250));
     }
     Err(err(
         "Android is taking longer than expected. Open the app in its window once startup finishes.",
@@ -298,7 +402,113 @@ mod tests {
         let adb =
             PathBuf::from(env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
         assert!(verify_target(&adb, NAME).is_err());
-        open_app(&adb, "DroidLaunch_Play_36", None).unwrap();
+        open_app(&adb, "DroidLaunch_Play_36", Destination::Store).unwrap();
+    }
+    #[test]
+    fn wait_for_the_current_network() {
+        assert!(validated_default(
+            "default 100\r\nvalid 101\r\nvalid 100\r\n"
+        ));
+        for output in [
+            "",
+            "default 100",
+            "valid 100",
+            "default 100\nvalid 1000",
+            "default 100\nvalid 101",
+            "default 100\ndefault 101\nvalid 100",
+            "default unknown\nvalid unknown",
+        ] {
+            assert!(!validated_default(output));
+        }
+    }
+    #[test]
+    fn android_start_response() {
+        assert!(started(
+            "Starting: Intent { act=android.settings.ADD_ACCOUNT_SETTINGS }"
+        ));
+        assert!(started(
+            "Starting: Intent { ... }\nWarning: Activity not started, task brought to the front"
+        ));
+        for response in [
+            "",
+            "Error: no activity",
+            "Starting: ...\nError type 3",
+            "Starting: ...\njava.lang.SecurityException: denied",
+        ] {
+            assert!(!started(response));
+        }
+    }
+    #[test]
+    fn google_account_request_is_scoped() {
+        assert_eq!(&SIGN_IN[..3], &["-s", SERIAL, "shell"]);
+        assert!(SIGN_IN.ends_with(&[
+            "-a",
+            "android.settings.ADD_ACCOUNT_SETTINGS",
+            "--esa",
+            "account_types",
+            "com.google",
+            "-p",
+            "com.android.settings",
+        ]));
+        assert_eq!(PROFILE_URL, "https://play.google.com/games/profile");
+    }
+    #[test]
+    #[ignore = "requires the isolated, signed-out Google Play test emulator"]
+    fn google_account_handoff() {
+        assert_eq!(env::var("ADB_SERVER_SOCKET").as_deref(), Ok("tcp:5043"));
+        let adb =
+            PathBuf::from(env::var_os("ANDROID_HOME").unwrap()).join("platform-tools/adb.exe");
+        let test_name = "DroidLaunch_Play_36";
+        let mut emulator = Command::new(
+            PathBuf::from(env::var_os("ANDROID_HOME").unwrap()).join("emulator/emulator.exe"),
+        );
+        let mut args = options(false, true);
+        args[1] = test_name;
+        emulator
+            .args(args)
+            .args([
+                "-no-window",
+                "-camera-back",
+                "none",
+                "-camera-front",
+                "none",
+                "-feature",
+                "-Vulkan",
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(0x08000000);
+        launch_on(&adb, test_name, emulator, Destination::SignIn).unwrap();
+        assert!(open_app(&adb, NAME, Destination::SignIn).is_err());
+        // A Google error screen has the same package as the sign-in flow.
+        // Inspect only the activity name, never form contents or accounts.
+        let mut stable = 0;
+        for _ in 0..50 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let foreground = adb_query(
+                &adb,
+                &[
+                    "-s",
+                    SERIAL,
+                    "shell",
+                    // A transition can have no resumed activity. sed still
+                    // exits successfully on an empty match, unlike grep.
+                    "dumpsys activity activities | sed -n '/topResumedActivity/p'",
+                ],
+            )
+            .unwrap();
+            if foreground
+                .contains(" com.google.android.gms/.auth.uiflows.minutemaid.MinuteMaidActivity")
+            {
+                stable += 1;
+                if stable == 6 {
+                    return;
+                }
+            } else {
+                stable = 0;
+            }
+        }
+        panic!("The sign-in activity did not settle on the test image");
     }
     #[test]
     fn validate_play_routes() {
@@ -366,7 +576,7 @@ mod tests {
                 .map(|dir| apk::inspect(&PathBuf::from(dir).join(file)).unwrap());
             let package = app.as_ref().map_or(id, |app| app.id.as_str());
             assert_eq!(package, id);
-            open_app(&adb, "DroidLaunch_Play_36", Some(package)).unwrap();
+            open_app(&adb, "DroidLaunch_Play_36", Destination::App(package)).unwrap();
             let expected = if id == missing {
                 "com.android.vending"
             } else {

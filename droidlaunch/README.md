@@ -36,6 +36,15 @@ Opening an APK or split directory in the Windows UI checks the manifest when ava
 
 The Google emulator is optional. Launching a local APK, video, MX Quiet or Android home keeps it closed. **Play Store** opens the Google Play app in a separate Android 16 environment for local development and debugging. **Light mode** requests 2048 MiB of guest RAM for any PC app shortcut. Leaving it clear uses the configured 2560 MiB. Close the Android window to apply changes to memory, graphics or sound. The launcher reuses an existing session.
 
+### Google sign-in and Play Games
+
+1. Select **Google sign-in** to add a Google account to the separate Android 16 device. This uses Android's [add-account screen with the Google account type](https://developer.android.com/reference/android/provider/Settings#ACTION_ADD_ACCOUNT). On a cold launch laptop audio starts disabled. The launcher waits for Android to boot and allows up to 30 seconds for Android to validate its default network. If this check fails, open Play Store inside the Android window after connectivity returns. An already running emulator retains its sound setting. If Google offers a carrier lookup, **Skip** takes you to manual sign-in.
+2. Enter account information and complete any verification inside Google's Android screens. Adding an account makes it available to Google apps in this desktop profile. DroidLaunch does not request your password or code, read the accounts, or check which account was added. If already signed in, open **Play Store** directly.
+3. Open **Games profile (web)** to manage your [Google Play Games profile](https://support.google.com/googleplay/answer/14641155?hl=en) in the Windows browser. The browser and the Android device have separate sessions. Choose the same Google account if you want the same profile. In the Android Play Store you can also use the profile icon, then Settings, General and Play Games profile. [Automatic game sign-in](https://support.google.com/googleplay/answer/3129346?hl=en) depends on the game and your Google settings.
+4. Use **Clash of Clans (web)** for the [Windows route supported by Supercell](https://support.supercell.com/clash-of-clans/en/articles/clash-of-clans-clash-royale-now-on-pc-with-google-play-games.html). It opens the official game listing. The Google Play Games Windows client may require a separate installation and login. Confirm the correct village or [Supercell ID](https://support.supercell.com/clash-of-clans/en/articles/supercell-id-about.html) in the game before linking progress. The separate **Clash of Clans** app shortcut checks the Android test device and falls back to its Store. There is no guarantee that this emulator is accepted by the game.
+
+### Opening an installed app or a Store listing
+
 Use **Tapo on PC**, **Prime Video**, **JioHotstar** or **Clash of Clans** in the Google Play section to open an installed app. For other apps, paste the package ID from the `id=` parameter of a Play Store link in **App ID**, then select **Open app**. For example, use `org.fossify.math` for Fossify Calculator. The launcher asks the Android package manager for that app's launcher activity. If Android reports none, DroidLaunch requests its page in the official Play Store. The Store can ask you to sign in first. Select the shortcut again after installing. The launcher never installs, purchases or signs in automatically.
 
 Select **Find APK in Play** and choose an APK or split bundle to fill the App ID field. Check the ID and minimum Android API in the prompt. Choose **No** to stay local. Choosing **Yes** asks the separate Google Play profile to open an installed app or its Store listing. The lookup uses only the ID. It never sends or installs the selected APK. The listing may have a different publisher, signature or version. Verify the publisher before installing.
@@ -44,7 +53,7 @@ The local reader accepts binary Android manifests, split directories containing 
 
 From a command line, use `--inspect-apk PATH` with redirected output to read the package ID and minimum API separated by a space. A zero API means unknown. Exit code 1 indicates a read error. This command starts no Android processes. Use `--play-apk PATH` or `--play-light-apk PATH` to explicitly request the same ID in the separate profile without a confirmation dialog.
 
-Enter Google account information only in Google's own Android screen. Apps and sign-in state stay in the desktop device, separate from TinyDroid and the live browser view. Closing the emulator preserves local data. The launcher does not read the sign-in fields. A Google account in Play Store does not guarantee Play Games authentication or video playback. Apps may require supported hardware, a particular region or a certified device.
+Enter Google account information only in Google's own Android screen. Apps and sign-in state stay in the desktop device, separate from TinyDroid and the live browser view. Closing the emulator preserves local data. The launcher does not read the sign-in fields. On the signed-out test image, the Google sign-in shortcut reached the official Google account screen. Authentication and game progress sync still require the account holder. A Google account in Play Store does not guarantee Play Games authentication or video playback. Apps may require supported hardware, a particular region or a certified device.
 
 For a fresh machine, set `ANDROID_HOME` to an Android SDK with the emulator, platform tools, current command-line tools, a working JDK, hardware virtualization and the API 36 Google Play x86_64 system image installed through SDK Manager under the applicable terms. Run `.\Setup-Play.ps1` once in PowerShell. The script creates `DroidLaunch_Desktop_36` under your Windows profile and refuses to overwrite an existing device. Run `DroidLaunch.exe --check-play` to check the profile and image configuration without starting the device. Exit code 0 indicates a match.
 
@@ -64,6 +73,9 @@ DroidLaunch.exe --mx --net --sound
 DroidLaunch.exe --window --android11 --home
 DroidLaunch.exe --tapo-pc
 DroidLaunch.exe --phone tapo
+DroidLaunch.exe --google-sign-in
+DroidLaunch.exe --google-sign-in-light
+DroidLaunch.exe --games-profile
 DroidLaunch.exe --play-app com.amazon.avod.thirdpartyclient
 DroidLaunch.exe --play-light-app org.fossify.math
 DroidLaunch.exe --play-light
