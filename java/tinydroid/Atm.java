@@ -322,6 +322,17 @@ public abstract class Atm extends IActivityTaskManager.Stub {
             Apps.write(f, p.marshall());
         } catch (RuntimeException e) { Log.w("tinydroid", "state not saved: " + e); f.delete(); } finally { p.recycle(); }
     }
+    /** A --video-file alias is only mounted for the launch that opened it.
+     * Imported copies use the same naming scheme but stay in Movies. */
+    private static boolean expiredVideo(Intent i) {
+        if (i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || !"file".equals(i.getScheme())) return false;
+        String path = i.getData().getPath();
+        if (path == null || !path.startsWith("/storage/emulated/0/Movies/dl-")) return false;
+        java.io.File file = new java.io.File(path);
+        return file.getParent().equals("/storage/emulated/0/Movies")
+                && file.getName().matches("dl-[0-9]{1,39}[.](mp4|mkv|mov|webm|avi|m4v)") && !file.isFile();
+    }
+
     /** Bring back the activities as they were left. */
     private boolean restore(java.io.File f) {
         if (!f.exists()) return false;
@@ -338,6 +349,8 @@ public abstract class Atm extends IActivityTaskManager.Stub {
                 Act a = new Act();
                 a.info = Pm.get().getActivityInfo(new ComponentName(Pm.get().app.packageName, p.readString()), 0x80, 0);
                 a.intent = intent(p);
+                // Resume the task underneath a closed video, or open the launcher activity.
+                if (expiredVideo(a.intent)) break;
                 int to = p.readInt();
                 a.req = p.readInt(); a.who = p.readString();
                 if (to >= 0) a.to = l.get(to);
